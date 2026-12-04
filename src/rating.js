@@ -1,6 +1,7 @@
 // Bewertung einer Platte: vier Stufen mit Begründung und Handlungsempfehlung.
 // ok = Gesund, watch = Beobachten, replace = Bald tauschen, critical = Kritisch.
 // Die Regeln stehen in KONZEPT.md (Abschnitt „Bewertung“).
+import { vergleicheMitBackblaze, backblazeBefund } from './backblaze.js';
 
 export const LEVEL_ORDER = ['ok', 'watch', 'replace', 'critical'];
 export const LEVEL_LABEL = { ok: 'Gesund', watch: 'Beobachten', replace: 'Bald tauschen', critical: 'Kritisch', unknown: 'Unbekannt' };
@@ -14,8 +15,8 @@ const worst = (levels) => levels.reduce((a, b) => (LEVEL_ORDER.indexOf(b) > LEVE
  *   crcBaseline: ältester Messpunkt der letzten 7 Tage, damit ein CRC-Anstieg schon nach einer Stunde auffällt.
  */
 export function rate(disk, { baseline = null, crcBaseline = null, longHintDays = 120 } = {}) {
-  if (disk.standby) return { level: 'unknown', score: null, healthText: 'Schläft', findings: [{ level: 'info', code: 'standby', title: 'Platte schläft', text: 'Die Platte ist im Standby. Zum Abfragen wurde sie nicht geweckt.', advice: '' }], wearUsed: null, remainingLife: null };
-  if (disk.unreadable) return { level: 'unknown', score: null, healthText: 'Unbekannt', findings: [{ level: 'watch', code: 'unreadable', title: 'SMART nicht lesbar', text: 'smartctl lieferte keine auswertbaren Daten.', advice: 'Prüfen, ob die Platte hinter einem RAID-/HBA-Controller hängt.' }], wearUsed: null, remainingLife: null };
+  if (disk.standby) return { level: 'unknown', score: null, healthText: 'Schläft', findings: [{ level: 'info', code: 'standby', title: 'Platte schläft', text: 'Die Platte ist im Standby. Zum Abfragen wurde sie nicht geweckt.', advice: '' }], wearUsed: null, remainingLife: null, backblaze: null };
+  if (disk.unreadable) return { level: 'unknown', score: null, healthText: 'Unbekannt', findings: [{ level: 'watch', code: 'unreadable', title: 'SMART nicht lesbar', text: 'smartctl lieferte keine auswertbaren Daten.', advice: 'Prüfen, ob die Platte hinter einem RAID-/HBA-Controller hängt.' }], wearUsed: null, remainingLife: null, backblaze: null };
 
   const f = [];
   const add = (level, code, title, text, advice = '') => f.push({ level, code, title, text, advice });
@@ -32,6 +33,9 @@ export function rate(disk, { baseline = null, crcBaseline = null, longHintDays =
     if (disk.kind === 'hdd') rateHdd(disk, add, rose);
     else rateSsd(disk, add);
   }
+  const backblaze = vergleicheMitBackblaze(disk);
+  const bb = backblazeBefund(backblaze);
+  if (bb) f.push(bb);
   rateSelfTests(disk, add, longHintDays, f);
 
   if (disk.hours > 30000) add('info', 'old', 'Lange Betriebszeit', `Die Platte hat ${String(Math.round(disk.hours / 8766 * 10) / 10).replace('.', ',')} Jahre Betriebszeit gesammelt (${disk.hours} Betriebsstunden).`, 'Das ist allein kein Defekt, aber ein Grund für aktuelle Backups.');
@@ -43,7 +47,7 @@ export function rate(disk, { baseline = null, crcBaseline = null, longHintDays =
   const healthText = level === 'ok' ? ((wearUsed ?? 0) <= 10 ? 'Ausgezeichnet' : 'Gut') : level === 'watch' ? 'Mittel' : 'Schlecht';
   f.sort((a, b) => ['critical', 'replace', 'watch', 'info', 'ok'].indexOf(a.level) - ['critical', 'replace', 'watch', 'info', 'ok'].indexOf(b.level));
   if (!f.some((x) => x.level !== 'info')) add('ok', 'all-good', 'Keine Auffälligkeiten', 'Alle geprüften Werte sind unauffällig.');
-  return { level, score, healthText, findings: f, wearUsed, remainingLife: disk.remainingLife };
+  return { level, score, healthText, findings: f, wearUsed, remainingLife: disk.remainingLife, backblaze };
 }
 
 function rateAtaCommon(disk, add) {

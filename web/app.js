@@ -405,7 +405,32 @@ function viewHelp() {
     D('Betriebszeit', 'Die Platte zählt selbst mit, wie lange sie in Betrieb war. Das ist nicht ihr Alter seit dem Kauf: Zeiten, in denen der Rechner aus ist (bei dir nachts), zählen nicht, und bei NVMe können auch Zeiten im Energiesparmodus fehlen. Einschaltvorgänge und die geschriebene Datenmenge helfen bei der Einordnung.'),
     D('Prüfskript auf dem Host', 'Ein kleines Skript unter /etc/diskmon, das dem Tool nur wenige, fest vorgegebene Befehle erlaubt. Es hat eine Versionsnummer. Ist die Version auf einem Host älter als im Tool, steht „veraltet“, und ein Klick unter „Hosts einrichten“ aktualisiert es.'),
     D('Statistiken', 'Auf der Startseite siehst du Tests pro Monat, wann Tests laufen, Ergebnisse, Abdeckung und Testverlauf, darunter dieselben Zahlen je Host. Der Verlauf beginnt mit dem Tag, ab dem das Tool läuft.'),
-    D('Wert (0–100)', 'Grobe Kennzahl aus der Bewertung: 100 gesund, darunter schlechter. Bei SSD/NVMe höchstens die Restlebensdauer.')));
+    D('Wert (0–100)', 'Grobe Kennzahl aus der Bewertung: 100 gesund, darunter schlechter. Bei SSD/NVMe höchstens die Restlebensdauer.'),
+    D('Vergleich mit Backblaze', 'Für Festplatten vergleicht das Tool die Fehlerzähler mit der Ausfallstatistik von Backblaze: Wie viele Platten mit einem solchen Wert fielen innerhalb eines Jahres aus? Ab 10 % steht die Platte auf „Beobachten“, ab 20 % auf „Bald tauschen“. Bei schwächeren Zählern gilt erst ab 20 % „Beobachten“, CRC-Fehler werden nur angezeigt. Die Werte stehen im Detailfenster der Platte.')));
+}
+
+// Vergleich mit den Ausfallraten aus den Backblaze-Daten (nur HDDs, Berechnung in src/backblaze.js)
+const pct = (x) => `${String(x).replace('.', ',')} %`;
+function backblazeSection(d) {
+  const bb = d.backblaze;
+  if (!bb) return d.kind === 'hdd' ? null : h('div', {}, h('h3', {}, 'Vergleich mit Backblaze'), h('p', { class: 'sub' }, 'Nur für Festplatten (HDD). Die Ausfallstatistik von Backblaze stammt fast nur von HDDs. SSD und NVMe werden über ihren Verschleiß bewertet.'));
+  const range = (w) => (w.bereich.darueber ? `über ${fmtCount(w.bereich.bis)}` : w.bereich.von === w.bereich.bis ? fmtCount(w.bereich.von) : `${fmtCount(w.bereich.von)} – ${fmtCount(w.bereich.bis)}`);
+  const cls = (w) => (w.level === 'replace' ? 'num bad' : w.level === 'watch' ? 'num warnv' : 'num');
+  const top = bb.hoechster;
+  const summary = top && top.level !== 'ok'
+    ? `Höchstes Einzelrisiko: ${top.name}. Platten mit diesem Wert fielen bei Backblaze zu etwa ${pct(top.imJahr)} innerhalb eines Jahres aus.`
+    : `Alle Werte liegen im Bereich unauffälliger Platten. Von denen fielen bei Backblaze etwa ${pct(bb.normalImJahr)} pro Jahr aus.`;
+  return h('div', {}, h('h3', {}, 'Vergleich mit Backblaze'),
+    h('p', { class: 'sub' }, 'Backblaze betreibt Hunderttausende Festplatten und veröffentlicht, welche ausfallen. Daraus ist bekannt, wie oft Platten mit bestimmten Fehlerzählern innerhalb eines Jahres ausfielen. Das ist eine Wahrscheinlichkeit, kein Ausfalldatum.'),
+    h('p', {}, summary),
+    h('div', { class: 'scroll' }, h('table', {},
+      h('thead', {}, h('tr', {}, h('th', {}, 'Zähler'), h('th', { class: 'num' }, 'Wert hier'), h('th', { class: 'num' }, 'Bereich bei Backblaze'), h('th', { class: 'num' }, 'Ausfall im Jahr'), h('th', { class: 'num' }, 'Gegenüber Wert 0'))),
+      h('tbody', {}, bb.werte.map((w) => h('tr', {},
+        h('td', {}, w.name, w.wirkung === 'anzeige' ? h('div', { class: 'sub' }, 'Nur zur Info, meist Kabel oder Backplane') : null),
+        h('td', { class: 'num' }, fmtCount(w.wert)), h('td', { class: 'num' }, range(w)),
+        h('td', { class: cls(w), title: `Unsicherheit ${pct(w.spanneImJahr[0])} bis ${pct(w.spanneImJahr[1])}` }, pct(w.imJahr)),
+        h('td', { class: 'num' }, w.faktor != null ? `${String(w.faktor).replace('.', ',')}×` : '–')))))),
+    h('p', { class: 'sub' }, 'Quelle: Backblaze Drive Stats, ausgewertet von Scrutiny (MIT-Lizenz). Fahre über eine Prozentzahl, um die Unsicherheit zu sehen. Hat eine Platte mehrere auffällige Zähler, zählt das höchste Einzelrisiko.'));
 }
 
 // ---------- Details ----------
@@ -429,12 +454,14 @@ async function openDetail(host, d) {
     ['Unsaubere Abschaltungen', d.unsafeShutdowns != null ? fmtCount(d.unsafeShutdowns) : '–'], ['Insgesamt geschrieben', d.bytesWritten != null ? fmtSize(d.bytesWritten) : '–']].map(([k, v]) => h('tr', {}, h('td', {}, k), h('td', {}, v))))),
     h('p', { class: 'sub' }, `${HOURS_HINT} Unsaubere Abschaltungen: Die Platte wurde vom Strom getrennt, ohne vorher abgemeldet zu werden.`));
   const attrTable = d.attrs.length ? h('div', { class: 'scroll' }, h('table', {}, h('thead', {}, h('tr', {}, ['ID', 'Attribut', 'Wert', 'Schlechtester', 'Grenze', 'Rohwert'].map((t) => h('th', {}, t)))), h('tbody', {}, d.attrs.map((a) => h('tr', {}, h('td', {}, a.id), h('td', {}, a.name), h('td', {}, a.value), h('td', {}, a.worst), h('td', {}, a.thresh), h('td', {}, a.raw)))))) : null;
+  const bbSection = backblazeSection(d);
   const nvmeTable = d.nvme ? h('table', {}, h('tbody', {}, [['Kritische Warnung', d.nvme.criticalWarning], ['Verfügbare Reserve', `${d.nvme.availableSpare} % (Grenze ${d.nvme.spareThreshold} %)`], ['Verschleiß', `${d.nvme.percentageUsed} %`], ['Medienfehler', d.nvme.mediaErrors], ['Unsaubere Abschaltungen', d.nvme.unsafeShutdowns], ['Einschaltvorgänge', d.nvme.powerCycles]].map(([k, v]) => h('tr', {}, h('td', {}, k), h('td', {}, v))))) : null;
   dlg.append(
     h('div', { class: 'dlg-head' }, h('div', {}, h('h2', {}, d.model), h('div', { class: 'sub' }, `${host.label} · ${d.device} · ${d.serial} · ${fmtSize(d.capacityBytes)} · ${KIND[d.kind]}`)), pill(d.level), h('button', { onclick: () => dlg.close() }, 'Schließen')),
     h('div', { class: 'dlg-body' },
       h('div', {}, h('h3', {}, 'Befunde'), d.findings.map((f) => h('div', { class: `finding ${f.level}` }, h('b', {}, `${ICON[f.level] ?? ''} ${f.title}`), f.text, f.advice ? h('div', { class: 'advice' }, `Was tun? ${f.advice}`) : null))),
       counters,
+      bbSection,
       series.length ? h('div', {}, h('h3', {}, 'Verlauf'), series) : h('p', { class: 'sub' }, 'Der Verlauf erscheint, sobald mehrere Messungen vorliegen.'),
       h('div', {}, h('h3', {}, 'Tests'), d.runs.length ? h('table', {}, h('thead', {}, h('tr', {}, ['Start', 'Art', 'Ergebnis', 'Hinweis'].map((t) => h('th', {}, t)))), h('tbody', {}, d.runs.map((r) => h('tr', {}, h('td', {}, fmtDT(r.started)), h('td', {}, RUN_LABEL[r.kind] ?? r.kind), h('td', {}, RESULT[r.result] ?? r.result), h('td', {}, r.note ?? ''))))) : h('p', { class: 'sub' }, 'Vom Tool wurden noch keine Tests gestartet.')),
       nvmeTable ? h('div', {}, h('h3', {}, 'NVMe-Werte'), nvmeTable) : null,

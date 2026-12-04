@@ -3,6 +3,11 @@
 Neueste Version oben. Die Oberfläche liest die Versionsnummer und die letzten Einträge aus dieser Datei.
 Bei jeder Auslieferung die dritte Stelle hochzählen und hier einen Eintrag ergänzen (siehe `CLAUDE.md`).
 
+## 0.6.14 – 2026-12-04
+- Festplatten werden jetzt mit der Ausfallstatistik von Backblaze verglichen, so wie bei Scrutiny. Backblaze betreibt Hunderttausende Platten und veröffentlicht, welche ausfallen. Daraus ist bekannt, wie oft Platten mit z. B. 20 umgelagerten Sektoren innerhalb eines Jahres kaputtgehen (rund 21 %, unauffällige Platten etwa 2,5 %).
+- Im Detailfenster jeder HDD gibt es den neuen Abschnitt „Vergleich mit Backblaze“: je Fehlerzähler dein Wert, die Ausfallwahrscheinlichkeit für ein Jahr und wie viel höher sie als bei einer unauffälligen Platte ist.
+- Liegt das Risiko bei 10 % oder mehr im Jahr, steht die Platte auf „Beobachten“, ab 20 % auf „Bald tauschen“, mit eigenem Befund. Übertragungsfehler (CRC) werden nur angezeigt, weil sie meist am Kabel liegen. SSD und NVMe werden nicht verglichen.
+
 ## 0.6.13 – 2026-11-23
 - Backup-Tag: Fährt der PBS nach dem geplanten Lauf am selben Tag erneut hoch, sichert das Tool nicht noch einmal und fährt ihn auch nicht wieder herunter. Er bleibt an, bis du ihn ausschaltest. Bisher hätte jedes erneute Einschalten einen weiteren Lauf mit Herunterfahren ausgelöst.
 

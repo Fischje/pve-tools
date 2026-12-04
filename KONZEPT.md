@@ -281,6 +281,29 @@ erst, wenn genug Messwerte da sind; bis dahin wird nur der absolute Wert bewerte
 | Temperatur ≥ 50 °C (HDD) | Beobachten |
 | Betriebsstunden > 5 Jahre | nur Hinweis, keine Abwertung |
 
+#### Vergleich mit Backblaze (wie Scrutiny)
+
+Zusätzlich zu den festen Regeln vergleicht das Tool die Fehlerzähler einer HDD mit den Ausfallraten,
+die Backblaze in seinen Rechenzentren beobachtet hat (`src/backblaze.js`). Die Tabelle
+`src/backblaze-daten.json` stammt aus Scrutiny (MIT-Lizenz), das die öffentlichen Backblaze-Daten
+ausgewertet hat. Die Rohdaten selbst werden nicht geladen. Neu erzeugen: `node tools/backblaze-tabelle.mjs`.
+
+Für jeden Zähler steht dort je Wertebereich die jährliche Ausfallrate (z. B. 5 umgelagerte Sektoren: 7,5 %,
+20 umgelagerte Sektoren: 23,6 %, unauffällige Platten: etwa 2,5 %). Angezeigt wird die Wahrscheinlichkeit,
+innerhalb von 12 Monaten auszufallen (1 − e^−Rate, gleichbleibendes Risiko angenommen).
+
+| Zähler | ab 10 % im Jahr | ab 20 % im Jahr |
+|--------|-----------------|-----------------|
+| Stark: 5, 10, 187, 188, 196, 197, 198 | Beobachten | Bald tauschen |
+| Schwach: 11, 183, 189 | – | Beobachten |
+| 199 CRC | nur Anzeige (meist Kabel) | nur Anzeige |
+
+Die Statistik macht eine Platte nie „Kritisch“ und hebt die Stufe nur an, senkt sie nie. Bei mehreren
+auffälligen Zählern zählt das höchste Einzelrisiko. Weggelassen sind normierte Werte (3, 184, 195),
+weil sie je Hersteller anders skaliert sind, und Start-/Parkzähler (4, 192): Backblaze-Platten laufen
+rund um die Uhr, ein Server, der nachts ausgeht, sähe dort sofort auffällig aus. SSD und NVMe werden
+nicht verglichen, die Daten stammen fast nur von HDDs.
+
 Erklärtext-Beispiel zu CRC: „Es gab Übertragungsfehler zwischen Platte und Controller. Das liegt
 meist an Kabel, Stecker oder Backplane. Die Platte selbst ist dabei oft in Ordnung.“
 

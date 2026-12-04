@@ -7,6 +7,7 @@ Proxmox Backup Server so zeigt, dass es auch Laien verstehen. Das Tool läuft in
 bleibt der Kern unberührt: dort liegen nur ein eingeschränkter SSH-Zugang und ein kleines Prüfskript.
 
 - **Verständliche Bewertung:** Gesund, Beobachten, Bald tauschen, Kritisch. Dazu ein Satz, was es bedeutet, und was zu tun ist.
+- **Vergleich mit Backblaze:** Die Fehlerzähler jeder HDD werden mit den Ausfallraten aus den Backblaze-Daten verglichen (wie bei Scrutiny): „Platten mit diesem Wert fielen zu X % innerhalb eines Jahres aus.“
 - **Mehrere Hosts, eine Oberfläche:** PVE und PBS, mit ZFS-Poolstatus.
 - **Selbsttests mit Zeitplan:** Kurztest und Langtest einstellbar (Intervall, gesperrte Wochentage, Sperrzeiten). Immer eine
   Platte nach der anderen. Langtests, die nicht in ein Betriebsfenster passen, werden über mehrere Tage aufgeteilt.
@@ -37,6 +38,7 @@ npm run demo        # Demo mit simulierten Hosts
 | Ordner | Inhalt |
 |--------|--------|
 | `src/smart.js`, `src/rating.js`, `src/zfs.js` | SMART-Daten einlesen, Bewertung, ZFS-Status |
+| `src/backblaze.js`, `src/backblaze-daten.json`, `tools/backblaze-tabelle.mjs` | Vergleich mit den Backblaze-Ausfallraten, Tabelle aus Scrutiny (MIT) und das Skript, das sie erzeugt |
 | `src/schedule.js` | Zeitplanlogik als reine Funktionen (gut testbar) |
 | `src/engine.js` | Abfragen, Testergebnisse verbuchen, Tests starten und abbrechen |
 | `src/stats.js`, `src/zfs.js` | Statistik-Berechnung, ZFS-Auswertung (Pools, vdevs, Scrub) |

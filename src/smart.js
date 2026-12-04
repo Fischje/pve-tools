@@ -88,7 +88,7 @@ export function normalize(json, info = {}) {
     }));
   } else {
     for (const a of json.ata_smart_attributes?.table ?? []) {
-      disk.attrs[a.id] = { id: a.id, name: a.name, value: a.value, worst: a.worst, thresh: a.thresh, raw: a.raw?.value ?? 0, whenFailed: a.when_failed || '' };
+      disk.attrs[a.id] = { id: a.id, name: a.name, value: a.value, worst: a.worst, thresh: a.thresh, raw: a.raw?.value ?? 0, rawString: a.raw?.string ?? null, whenFailed: a.when_failed || '' };
     }
     const byName = (n) => Object.values(disk.attrs).find((a) => a.name === n);
     const raw = (id) => disk.attrs[id]?.raw ?? 0;

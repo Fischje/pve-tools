@@ -234,7 +234,7 @@ button.version:hover { color: var(--accent); border-color: var(--accent); }
 .pline.p2, .bar-p2 { stroke: var(--ok); fill: var(--ok); } .pline.p3, .bar-p3 { stroke: var(--watch); fill: var(--watch); } .pline.p4, .bar-p4 { stroke: var(--replace); fill: var(--replace); }
 .pline { fill: none !important; }
 .legend .sw.bar-p0 { background: var(--accent); } .legend .sw.bar-p1 { background: var(--c-long); } .legend .sw.bar-p2 { background: var(--ok); } .legend .sw.bar-p3 { background: var(--watch); } .legend .sw.bar-p4 { background: var(--replace); }
-td.num { text-align: right; font-variant-numeric: tabular-nums; } .better { color: var(--ok); } .worse { color: var(--critical); }
+td.num { text-align: right; font-variant-numeric: tabular-nums; } td.warnv { color: var(--watch); font-weight: 700; } .better { color: var(--ok); } .worse { color: var(--critical); }
 
 /* ---- 80er Synth-Pop: Laser-Gitter im Hintergrund, Neon-Akzente ---- */
 /* Boden-Gitter: perspektivisch gekippt, wandert ganz langsam auf den Betrachter zu. Nur transform wird animiert (schont die CPU). */

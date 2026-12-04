@@ -91,7 +91,7 @@ export function overview(engine) {
         serial: row.serial, hostId: host.id, device: row.device, model: row.model, kind: row.kind, capacityBytes: row.capacity_bytes, hours: raw?.hours ?? null, powerCycles: raw?.powerCycles ?? null, bytesWritten: raw?.bytesWritten ?? null, unsafeShutdowns: raw?.unsafeShutdowns ?? null, temperature: raw?.temperature ?? null,
         standby: !!row.standby, paused: !!row.paused, lastSeen: iso(row.last_seen), selective: !!row.selective,
         level: rating.level, levelLabel: LEVEL_LABEL[rating.level], score: rating.score, healthText: rating.healthText, wearUsed: rating.wearUsed, remainingLife: rating.remainingLife,
-        findings: rating.findings, pollingShort: row.polling_short, pollingExtended: row.polling_extended,
+        findings: rating.findings, backblaze: rating.backblaze ?? null, pollingShort: row.polling_short, pollingExtended: row.polling_extended,
         running: d.running ? { type: d.running.type, remainingPercent: row.selftest_remaining } : null,
         lastShortOk: iso(d.lastShortOk), lastLongOk: iso(d.lastLongOk), nextShort: iso(planned.short), nextLong: iso(planned.long),
         progress: prog ? { percent: Math.round((prog.nextLba / prog.totalLba) * 100), segments: prog.segments } : null,
