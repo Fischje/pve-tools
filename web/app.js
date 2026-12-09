@@ -86,7 +86,7 @@ function bannerEl(host) {
     : b.autoStart ? (b.startsInMin > 0 ? `${host.label} ist erreichbar. Ein fälliger Test startet automatisch in ${b.startsInMin} min.` : `${host.label} ist erreichbar. Ein fälliger Test startet automatisch.`)
     : `${host.label} ist erreichbar. Der Test startet erst nach deiner Freigabe.`;
   const post = (action) => act(() => api('POST', `/api/hosts/${host.id}/approval`, { action }), action === 'now' ? 'Freigegeben.' : 'Gespeichert.');
-  return h('div', { class: 'banner' }, h('div', {}, h('b', {}, msg), h('div', { class: 'sub' }, `Wenn du den Host nur für etwas anderes gestartet hast, wähle „Heute nicht“. Tests laufen höchstens bis ${host.settings?.dayEnd ?? '19:00'} (Tagesende). Ausschalten musst du den Host selbst${host.id === data.backupPbs ? ' (Knopf „PBS herunterfahren“ unter Backups & Snapshots)' : ''}, außer nach dem geplanten Backup-Lauf.`)),
+  return h('div', { class: 'banner' }, h('div', {}, h('b', {}, msg), h('div', { class: 'sub' }, `Wenn du den Host nur für etwas anderes gestartet hast, wähle „Heute nicht“. Tests laufen höchstens bis ${host.settings?.dayEnd ?? '19:00'} (Tagesende). Ausschalten musst du den Host selbst${host.id === data.backupPbs ? ' (Knopf „PBS herunterfahren“ unter Hosts im Detail)' : ''}, außer nach dem geplanten Backup-Lauf.`)),
     h('div', { class: 'actions' }, h('button', { class: 'primary', onclick: () => post('now') }, 'Jetzt testen'), h('button', { onclick: () => post('snooze') }, 'Später (1 h)'), h('button', { onclick: () => post('skip') }, 'Heute nicht')));
 }
 
@@ -271,7 +271,7 @@ function hostsTable() {
 const RIGHT_DEFS = [
   ['snapshots', 'Snapshots auslösen erlauben', 'nur Proxmox-Hosts wie router und pve: das Tool darf das autosnap-Skript starten, den Snapshot-Schalter setzen, den Cron von proxmox-autosnap aus- und einschalten und installiert den verwalteten Wrapper autosnap-run.'],
   ['backup-starten', 'Backups starten erlauben', 'nur Proxmox-Hosts (router, pve): das Tool darf vzdump mit festen Parametern als eigenen Dienst starten.'],
-  ['herunterfahren', 'Herunterfahren erlauben', 'nur der PBS: das Tool darf den Host nach einem erfolgreichen Backup-Lauf herunterfahren.'],
+  ['herunterfahren', 'Herunterfahren erlauben', 'nur der PBS: das Tool darf den Host nach einem erfolgreichen Backup-Lauf herunterfahren, und du kannst ihn unter „Hosts im Detail“ per Knopf ausschalten.'],
   ['energie', 'Energie-Einstellungen erlauben', 'alle Hosts: das Tool installiert pvetools-aspm und darf ASPM für PCIe-Geräte ein- und ausschalten (Stromsparen).'],
 ];
 /** Haken für die Rechtegruppen. @returns {{nodes:Node[], get:()=>string[]}} */

@@ -126,6 +126,19 @@ function zfsTab(host) {
   return h('div', { class: 'stack' }, host.pools.map((p) => poolCard(host, p)));
 }
 
+/** Sichtbarer Hinweis, warum der PBS gerade nicht per Knopf ein- oder ausgeschaltet werden kann (statt nur eines ausgegrauten Knopfs). */
+function pbsHint(host, c) {
+  if (!c) return null;
+  if (c.pbs.reachable && !c.pbs.rightShutdown) {
+    return h('div', { class: 'banner watch' }, h('div', {}, h('b', {}, 'Herunterfahren ist für den PBS noch nicht freigegeben.'),
+      h('div', { class: 'sub' }, 'Unter „Hosts einrichten“ bei diesem Host „Skript aktualisieren“ wählen und den Haken „Herunterfahren erlauben“ setzen (mit dem root-Passwort).')),
+      h('button', { class: 'primary', onclick: () => ctx.openUpdate(host) }, 'Recht freigeben'));
+  }
+  if (c.pbs.reachable && c.job?.phase === 'läuft') return h('div', { class: 'banner' }, 'Gerade läuft ein Backup-Lauf. Herunterfahren geht erst danach.');
+  if (!c.pbs.reachable && !c.wol?.mac) return h('div', { class: 'banner watch' }, 'Zum Einschalten fehlt noch die MAC-Adresse. Sie wird gelernt, sobald der PBS einmal läuft, oder du trägst sie unter „Backups & Snapshots“ → „Backup-Lauf“ ein.');
+  return null;
+}
+
 function go(hostId, tab = 'overview', focus = null) { sel.hostId = hostId; sel.tab = tab; sel.focus = focus; sel.pending = focus; ctx.render(); if (!focus) window.scrollTo(0, 0); }
 
 /** Gruppiertes Menü: Baum (breit) und Auswahlliste mit Gruppen (schmal). */
@@ -173,7 +186,7 @@ export function hostPage({ data, stats, tests, backups }) {
   else if (sel.tab === 'stats') body = hostBody(stats, data, host.id);
   else body = overviewTab(host, data, stats, tests);
   const page = h('div', { class: 'hostpage' }, h('aside', {}, menu(data)),
-    h('div', { class: 'hostmain' }, h('div', { class: 'host-head' }, dot(hostLevel(host)), h('h2', {}, host.label), h('span', { class: 'state' }, host.reachable ? `erreichbar · ${host.disks.length} ${host.disks.length === 1 ? 'Platte' : 'Platten'} · ${host.pools.length} ${host.pools.length === 1 ? 'Pool' : 'Pools'}` : 'nicht erreichbar'), h('span', { class: 'spacer' }), pbsCtl ? pbsPowerButton(pbsCtl) : null, h('button', { onclick: () => ctx.act(() => ctx.api('POST', `/api/hosts/${host.id}/poll`, {}), 'Aktualisiert.') }, 'Jetzt abfragen')), tabs, body));
+    h('div', { class: 'hostmain' }, h('div', { class: 'host-head' }, dot(hostLevel(host)), h('h2', {}, host.label), h('span', { class: 'state' }, host.reachable ? `erreichbar · ${host.disks.length} ${host.disks.length === 1 ? 'Platte' : 'Platten'} · ${host.pools.length} ${host.pools.length === 1 ? 'Pool' : 'Pools'}` : 'nicht erreichbar'), h('span', { class: 'spacer' }), pbsCtl ? pbsPowerButton(pbsCtl) : null, h('button', { onclick: () => ctx.act(() => ctx.api('POST', `/api/hosts/${host.id}/poll`, {}), 'Aktualisiert.') }, 'Jetzt abfragen')), pbsHint(host, pbsCtl), tabs, body));
   const pend = sel.pending; sel.pending = null;
   if (sel.focus) queueMicrotask(() => {
     const el = document.getElementById(sel.tab === 'zfs' ? `pool-${host.id}-${sel.focus}` : `disk-${sel.focus}`);

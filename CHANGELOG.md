@@ -3,6 +3,10 @@
 Neueste Version oben. Die Oberfläche liest die Versionsnummer und die letzten Einträge aus dieser Datei.
 Bei jeder Auslieferung die dritte Stelle hochzählen und hier einen Eintrag ergänzen (siehe `CLAUDE.md`).
 
+## 0.6.17 – 2026-12-09
+- Hosts im Detail: Kann der PBS nicht per Knopf heruntergefahren werden, steht jetzt sichtbar darunter, warum. Meist fehlt das Recht „Herunterfahren“, und der Knopf „Recht freigeben“ führt direkt zu „Skript aktualisieren“. Bisher war der Knopf nur ausgegraut.
+- Die Hinweise zum Ausschalten des PBS verweisen jetzt auf „Hosts im Detail“ statt auf „Backups & Snapshots“.
+
 ## 0.6.16 – 2026-12-09
 - Hosts im Detail: Das Menü links ist aufgeräumt. Es zeigt nur die Hosts, aufgeklappt ist nur der gewählte. Die Platten-Liste darin ist eingeklappt und lässt sich mit „Platten“ aufklappen. Ein farbiger Punkt zeigt, ob eine Platte auffällig ist.
 - Hosts im Detail: Beim PBS steht oben neben „Jetzt abfragen“ ein Knopf „PBS einschalten (Magic Packet)“ bzw. „PBS herunterfahren“, je nachdem, ob er läuft.
