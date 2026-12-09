@@ -3,6 +3,11 @@
 Neueste Version oben. Die Oberfläche liest die Versionsnummer und die letzten Einträge aus dieser Datei.
 Bei jeder Auslieferung die dritte Stelle hochzählen und hier einen Eintrag ergänzen (siehe `CLAUDE.md`).
 
+## 0.6.15 – 2026-12-09
+- Hosts im Detail: Jeder ZFS-Pool hat jetzt einen Knopf „Scrub starten“, im Reiter „ZFS-Pools“ und in der Pool-Tabelle auf dem Überblick. Während der Scrub läuft, siehst du den Fortschritt und kannst ihn mit „Scrub abbrechen“ beenden. Läuft gerade ein Resilver, gibt es keinen Knopf.
+- Solange ein Scrub läuft, startet das Tool wie bisher keine Plattentests, damit sich beide nicht ausbremsen.
+- Auf den Hosts ist „Skript aktualisieren“ nötig (Reiter „Hosts einrichten“), sonst ist der Knopf ausgegraut.
+
 ## 0.6.14 – 2026-12-04
 - Festplatten werden jetzt mit der Ausfallstatistik von Backblaze verglichen, so wie bei Scrutiny. Backblaze betreibt Hunderttausende Platten und veröffentlicht, welche ausfallen. Daraus ist bekannt, wie oft Platten mit z. B. 20 umgelagerten Sektoren innerhalb eines Jahres kaputtgehen (rund 21 %, unauffällige Platten etwa 2,5 %).
 - Im Detailfenster jeder HDD gibt es den neuen Abschnitt „Vergleich mit Backblaze“: je Fehlerzähler dein Wert, die Ausfallwahrscheinlichkeit für ein Jahr und wie viel höher sie als bei einer unauffälligen Platte ist.

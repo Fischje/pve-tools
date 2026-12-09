@@ -15,6 +15,7 @@
 #   smart <dev> [standby]        smartctl -j -a; mit "standby" wird eine schlafende Platte nicht geweckt
 #   test <dev> short|long|abort  Selbsttest starten bzw. abbrechen
 #   select <dev> <von> <bis>     Selektiver Selbsttest über einen Sektorbereich (nur Zahlen)
+#   scrub <pool> start|stop      ZFS-Scrub eines vorhandenen Pools starten bzw. abbrechen (zpool scrub / zpool scrub -s)
 # Nur lesend, für Backup- und Snapshot-Überwachung (nur auf PVE-Hosts):
 #   guests                       LXC und VMs dieses Knotens (JSON, mit Tags und Status)
 #   snapshots                    alle Snapshots aller Gäste dieses Knotens (JSON je Gast)
@@ -46,7 +47,7 @@
 set -euo pipefail
 
 # Version dieses Prüfskripts. Das Tool vergleicht sie mit der eigenen und zeigt veraltete Hosts an. Bei Änderungen hochzählen.
-GATE_VERSION=13
+GATE_VERSION=14
 
 fail() { echo "gate: $*" >&2; exit 64; }
 
@@ -105,6 +106,17 @@ case "${a[0]}" in
     dev_ok "${a[1]}"; num_ok "${a[2]}"; num_ok "${a[3]}"
     (( a[2] <= a[3] )) || fail "von muss kleiner als bis sein"
     exec smartctl -j -t "select,${a[2]}-${a[3]}" "${a[1]}" ;;
+  scrub)
+    [[ ${#a[@]} -eq 3 ]] || fail "Argumente: scrub <pool> start|stop"
+    [[ "${a[1]}" =~ ^[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}$ ]] || fail "ungültiger Poolname"
+    command -v zpool >/dev/null 2>&1 || fail "kein ZFS auf diesem Host"
+    # Nur Pools, die es auf diesem Host wirklich gibt.
+    { zpool list -H -o name 2>/dev/null || true; } | grep -qxF -- "${a[1]}" || fail "unbekannter Pool: ${a[1]}"
+    case "${a[2]}" in
+      start) exec zpool scrub "${a[1]}" ;;
+      stop)  exec zpool scrub -s "${a[1]}" ;;
+      *) fail "unbekannte Aktion" ;;
+    esac ;;
   guests)
     [[ ${#a[@]} -eq 1 ]] || fail "zu viele Argumente"
     command -v pvesh >/dev/null 2>&1 || exit 0

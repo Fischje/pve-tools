@@ -9,7 +9,7 @@ import path from 'node:path';
 const bin = mkdtempSync(path.join(tmpdir(), 'gate-'));
 writeFileSync(path.join(bin, 'lsblk'), '#!/usr/bin/env bash\nif [[ "$*" == *"-dn"* ]]; then printf "sda disk\\nsda1 part\\nnvme0n1 disk\\nloop0 loop\\n"; else echo "lsblk $*"; fi\n');
 writeFileSync(path.join(bin, 'smartctl'), '#!/usr/bin/env bash\necho "smartctl $*"\n');
-writeFileSync(path.join(bin, 'zpool'), '#!/usr/bin/env bash\necho "zpool $*"\n');
+writeFileSync(path.join(bin, 'zpool'), '#!/usr/bin/env bash\nif [[ "$*" == "list -H -o name" ]]; then printf "rpool\\ntank\\n"; else echo "zpool $*"; fi\n');
 writeFileSync(path.join(bin, 'journalctl'), '#!/usr/bin/env bash\nif [[ "$1" == "-k" ]]; then printf "2026-11-01T16:35:07+01:00 h kernel: ata4: SATA link up 1.5 Gbps\\n2026-11-01T16:35:08+01:00 h kernel: eth0: irrelevant\\n"; fi\n');
 writeFileSync(path.join(bin, 'pvesh'), '#!/usr/bin/env bash\ncase "$2" in\n */lxc) echo \'[{"vmid":109},{"vmid":112}]\' ;;\n */qemu) echo \'[]\' ;;\n */snapshot) echo \'[{"name":"current"}]\' ;;\n *) echo "pvesh $*" ;;\nesac\n');
 for (const f of ['lsblk', 'smartctl', 'zpool', 'journalctl', 'pvesh']) chmodSync(path.join(bin, f), 0o755);
@@ -62,6 +62,15 @@ test('abgelehnt: Shell-Zeichen, falsche Argumente, unbekannte Befehle', () => {
   for (const c of ['', 'list; id', 'list && id', 'smart /dev/sda $(id)', 'smart /dev/sda `id`', 'test /dev/sda format', 'test /dev/sda', 'select /dev/sda 10 5', 'select /dev/sda a b', 'select /dev/sda 0 99999999999999', 'bash', 'cat /etc/shadow', 'list extra', 'version 2', 'zpoollist -v', 'zpool destroy tank', 'smart /dev/sda wake', 'test /dev/sda short -d scsi']) {
     assert.equal(run(c).code, 64, `"${c}"`);
   }
+});
+
+test('scrub: nur vorhandene Pools, nur start und stop', () => {
+  assert.equal(run('scrub tank start').out, 'zpool scrub tank');
+  assert.equal(run('scrub rpool stop').out, 'zpool scrub -s rpool');
+  for (const c of ['scrub', 'scrub tank', 'scrub tank pause', 'scrub tank start now', 'scrub gibtsnicht start', 'scrub -s start', 'scrub ta start', 'scrub tank; id start', 'scrub ../tank start']) {
+    assert.equal(run(c).code, 64, c);
+  }
+  assert.match(run('scrub gibtsnicht start').err, /unbekannter Pool/);
 });
 
 test('Syntax beider Skripte', () => {

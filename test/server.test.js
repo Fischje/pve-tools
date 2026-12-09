@@ -444,6 +444,25 @@ test('Energie per API: Übersicht je Host, ASPM-Aktionen nur mit Recht, Eingaben
   await close();
 });
 
+test('ZFS-Scrub per API: starten, Fortschritt in der Übersicht, abbrechen, Eingaben werden geprüft', async () => {
+  const { call, close } = await boot();
+  const pool = async () => (await call('GET', '/api/overview')).json.hosts.find((h) => h.id === 'pve').pools.find((p) => p.name === 'tank');
+  assert.equal((await pool()).scan.state, 'finished');
+  assert.equal((await call('POST', '/api/hosts/pve/scrub', { pool: 'tank', action: 'start' })).status, 200);
+  const p1 = await pool();
+  assert.equal(p1.scan.state, 'running'); assert.equal(p1.scan.kind, 'scrub'); assert.equal(p1.scan.percent, 10);
+  assert.equal((await pool()).busy, true, 'während des Scrubs starten keine Plattentests');
+  const twice = await call('POST', '/api/hosts/pve/scrub', { pool: 'tank', action: 'start' });
+  assert.equal(twice.status, 400); assert.match(twice.json.error, /läuft schon ein Scrub/);
+  assert.equal((await call('POST', '/api/hosts/pve/scrub', { pool: 'tank', action: 'stop' })).status, 200);
+  assert.equal((await pool()).scan.state, 'canceled');
+  assert.equal((await call('POST', '/api/hosts/pve/scrub', { pool: 'gibtsnicht', action: 'start' })).status, 400);
+  assert.equal((await call('POST', '/api/hosts/pve/scrub', { pool: 'tank; id', action: 'start' })).status, 400);
+  assert.equal((await call('POST', '/api/hosts/pve/scrub', { pool: 'tank', action: 'pause' })).status, 400);
+  assert.equal((await call('POST', '/api/hosts/keiner/scrub', { pool: 'tank', action: 'start' })).status, 404);
+  await close();
+});
+
 test('Strommessung per API: speichern, Übersicht mit Werten und Vorher/Nachher, Passwort nie in der Antwort', async () => {
   const { call, close, engine } = await boot();
   engine.power.resolve = async (a) => [a];

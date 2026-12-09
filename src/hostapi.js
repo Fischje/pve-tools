@@ -50,6 +50,18 @@ export class HostClient {
     return r.code === 0 ? parseZpoolList(r.stdout) : {};
   }
 
+  /** ZFS-Scrub eines Pools starten ('start') oder abbrechen ('stop'). Braucht Prüfskript ab Version 14. */
+  async scrub(pool, action) {
+    const r = await this.t.run(`scrub ${pool} ${action}`, 60000);
+    if (r.code === 0) return;
+    const err = r.stderr.trim();
+    if (/unbekannter Befehl/.test(err)) throw new Error('Das Prüfskript auf dem Host kennt den Scrub noch nicht. Im Reiter „Hosts einrichten“ bei diesem Host „Skript aktualisieren“.');
+    if (/currently scrubbing/i.test(err)) throw new Error(`Auf ${pool} läuft schon ein Scrub.`);
+    if (/currently resilvering/i.test(err)) throw new Error(`Auf ${pool} läuft gerade ein Resilver. Ein Scrub geht erst danach.`);
+    if (/no active scrub/i.test(err)) throw new Error(`Auf ${pool} läuft kein Scrub.`);
+    throw new Error(err || r.stdout.trim().slice(0, 300) || 'Scrub-Befehl fehlgeschlagen');
+  }
+
   // ---- Backups und Snapshots (nur lesend, braucht Prüfskript ab Version 4)
   async guests() { const r = await this.t.run('guests', 60000); if (r.code !== 0) throw new Error(r.stderr.trim() || 'Gäste nicht lesbar'); return parseGuests(r.stdout); }
   async snapshots() { const r = await this.t.run('snapshots', 240000); if (r.code !== 0) throw new Error(r.stderr.trim() || 'Snapshots nicht lesbar'); return parseSnapshots(r.stdout); }

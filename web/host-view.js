@@ -28,6 +28,22 @@ const stateClass = (s) => (['ONLINE', 'AVAIL', 'INUSE'].includes(s) ? 'ok' : ['D
 const statePill = (s) => h('span', { class: `pill ${stateClass(s)}` }, s ?? '–');
 const cnt = (n) => h('td', { class: n > 0 ? 'bad' : '' }, n);
 
+const SCRUB_GATE = 14;
+/** Knopf „Scrub starten“ bzw. „Scrub abbrechen“ für einen Pool (Prüfskript ab Version 14). */
+function scrubButton(host, p, { small = false } = {}) {
+  const scan = p.scan ?? {};
+  if (scan.state === 'running' && scan.kind === 'resilver') return small ? null : h('span', { class: 'sub' }, 'Während des Resilvers ist kein Scrub möglich.');
+  const old = host.gate?.version != null && host.gate.version < SCRUB_GATE;
+  const why = !host.reachable ? 'Der Host ist nicht erreichbar' : old ? 'Das Prüfskript auf dem Host ist zu alt: unter „Hosts einrichten“ → „Skript aktualisieren“' : '';
+  const post = (action, okText) => ctx.act(() => ctx.api('POST', `/api/hosts/${encodeURIComponent(host.id)}/scrub`, { pool: p.name, action }), okText);
+  if (scan.state === 'running') {
+    return h('button', { disabled: !!why, title: why, onclick: () => { if (confirm(`Laufenden Scrub auf Pool ${p.name} abbrechen?\nBeim nächsten Start fängt er wieder von vorn an.`)) post('stop', `Scrub auf ${p.name} abgebrochen.`); } }, 'Scrub abbrechen');
+  }
+  return h('button', { class: small ? null : 'primary', disabled: !!why, title: why, onclick: () => {
+    if (confirm(`Scrub auf Pool ${p.name} (${host.label}) starten?\nZFS liest dabei alle Daten und prüft sie gegen die Prüfsummen. Das kann je nach Füllstand mehrere Stunden dauern, die Platten sind währenddessen langsamer. Geplante Plattentests warten, bis er fertig ist.`)) post('start', `Scrub auf ${p.name} gestartet.`);
+  } }, 'Scrub starten');
+}
+
 function poolCard(host, p) {
   const scan = p.scan ?? {};
   const scanLine = scan.state === 'running' ? h('div', {}, meter(`${scan.kind === 'resilver' ? 'Resilver' : 'Scrub'} läuft`, Math.round(scan.percent ?? 0), 'ok', `${scan.percent ?? '?'} %${scan.toGo ? ` · noch ${scan.toGo}` : ''}`))
@@ -53,6 +69,7 @@ function poolCard(host, p) {
     p.size != null ? h('div', {}, meter(`Belegt: ${fmtSize(p.alloc)} von ${fmtSize(p.size)} (frei ${fmtSize(p.free ?? p.size - p.alloc)})`, p.cap ?? 0, p.cap >= 90 ? 'critical' : p.cap >= 80 ? 'watch' : 'ok', `${p.cap ?? '?'} %`),
       p.frag != null ? h('p', { class: 'sub' }, `Fragmentierung ${p.frag} %`) : null) : h('p', { class: 'sub' }, 'Füllstand unbekannt: Der Host kennt den neuen Befehl noch nicht. Unter „Hosts“ → „Neu einrichten“ aktualisieren.'),
     scanLine,
+    h('div', { class: 'row' }, scrubButton(host, p), host.gate?.version != null && host.gate.version < SCRUB_GATE ? h('span', { class: 'sub' }, 'Für den Scrub-Knopf muss das Prüfskript auf dem Host aktualisiert werden (Reiter „Hosts einrichten“ → „Skript aktualisieren“).') : null),
     p.findings.filter((f) => f.level !== 'ok' || p.findings.length === 1).map((f) => h('div', { class: `finding ${f.level}` }, h('b', {}, `${ICON[f.level] ?? ''} ${f.title}`), f.text, f.advice ? h('div', { class: 'advice' }, `Was tun? ${f.advice}`) : null)),
     vdevEls);
 }
@@ -80,9 +97,9 @@ function overviewTab(host, data, stats, tests) {
     kpiBox('Erreichbarkeit', host.reachable ? 'Online' : 'Offline', host.reachable ? `läuft seit ${fmtUp(host.uptimeSec)}` : (host.error ?? 'keine Antwort')),
     kpiBox('Testfenster', w.open ? 'offen' : 'zu', w.open ? `noch ${Math.floor(w.minutesLeft / 60)} h ${w.minutesLeft % 60} min` : w.reason, '', { view: 'zeitplan', tabs: { settings: 'zeitplan', 'settings-host': host.id } }),
     kpiBox('Letzte Abfrage', fmtDT(host.lastPoll), host.address ? `${host.address}${host.port && host.port !== 22 ? `:${host.port}` : ''}` : host.id));
-  const poolRows = host.pools.length ? h('div', { class: 'scroll' }, h('table', {}, h('thead', {}, h('tr', {}, ['Pool', 'Zustand', 'Aufbau', 'Belegt', 'Letzter Scrub'].map((t) => h('th', {}, t)))),
+  const poolRows = host.pools.length ? h('div', { class: 'scroll' }, h('table', {}, h('thead', {}, h('tr', {}, ['Pool', 'Zustand', 'Aufbau', 'Belegt', 'Letzter Scrub', ''].map((t) => h('th', {}, t)))),
     h('tbody', {}, host.pools.map((p) => h('tr', {}, h('td', {}, h('button', { class: 'linkish', onclick: () => go(host.id, 'zfs', p.name) }, p.name)), h('td', {}, statusPill(p.level, { hostId: host.id, kind: 'pool', id: p.name })), h('td', {}, p.vdevs.filter((v) => v.section === 'data').map((v) => v.type === 'disk' ? 'Einzelplatte' : v.name).join(', ')), h('td', {}, p.cap != null ? `${p.cap} % von ${fmtSize(p.size)}` : '–'),
-      h('td', {}, p.scan?.state === 'finished' ? `${fmtDate(p.scan.finishedAt)} (${p.scan.errors} Fehler)` : p.scan?.state === 'running' ? `läuft, ${p.scan.percent ?? '?'} %` : 'nie')))))) : h('p', { class: 'sub' }, 'Kein ZFS auf diesem Host.');
+      h('td', {}, p.scan?.state === 'finished' ? `${fmtDate(p.scan.finishedAt)} (${p.scan.errors} Fehler)` : p.scan?.state === 'running' ? `${p.scan.kind === 'resilver' ? 'Resilver' : 'Scrub'} läuft, ${p.scan.percent ?? '?'} %` : p.scan?.state === 'canceled' ? 'abgebrochen' : 'nie'), h('td', {}, scrubButton(host, p, { small: true }))))))) : h('p', { class: 'sub' }, 'Kein ZFS auf diesem Host.');
   const diskRows = h('div', { class: 'scroll' }, h('table', {}, h('thead', {}, h('tr', {}, ['Platte', 'Zustand', 'Temp.', 'Betriebszeit', 'Einschaltungen', 'Verschleiß', 'ZFS', 'Letzter Kurz-/Langtest'].map((t) => h('th', {}, t)))),
     h('tbody', {}, host.disks.map((d) => h('tr', {}, h('td', {}, h('button', { class: 'linkish', onclick: () => go(host.id, 'disks', d.serial) }, d.model), h('div', { class: 'sub' }, `${d.device} · ${KIND[d.kind]} · ${fmtSize(d.capacityBytes)}`)),
       h('td', {}, statusPill(d.level, { hostId: host.id, kind: 'disk', id: d.serial }), d.running ? h('div', { class: 'sub' }, '⏳ Test läuft') : null), h('td', {}, d.temperature != null ? `${d.temperature} °C` : '–'), h('td', { title: HOURS_HINT }, fmtAge(d.hours)), h('td', {}, fmtCount(d.powerCycles)), h('td', {}, d.wearUsed != null ? `${d.wearUsed} %` : '–'),

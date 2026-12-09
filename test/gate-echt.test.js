@@ -33,6 +33,7 @@ fake('lspci', 'printf "0000:03:00.0 SATA controller: ASMedia ASM1166\\n\\t\\tLnk
 fake('setpci', `echo "setpci $*" >> "${P('aufrufe.log')}"`);
 fake('systemctl', `echo "systemctl $*" >> "${P('aufrufe.log')}"; [[ "$1" == is-enabled ]] && echo enabled; exit 0`);
 fake('logger', 'exit 0');
+fake('zpool', `if [[ "$*" == "list -H -o name" ]]; then printf "rpool\\ntank\\n"; else echo "zpool $*" >> "${P('aufrufe.log')}"; fi`);
 writeFileSync(P('pvetools-aspm'), readFileSync('host-setup/pvetools-aspm', 'utf8').replaceAll('/etc/pvetools-aspm.conf', P('aspm.conf'))); chmodSync(P('pvetools-aspm'), 0o755);
 writeFileSync(P('aspm.service'), '[Unit]\n');
 const gate = readFileSync('host-setup/gate.sh', 'utf8')
@@ -93,4 +94,13 @@ test('Energie über das echte Prüfskript: Bestandsaufnahme, ASPM einschalten, A
   assert.ok(log().includes('systemctl enable pvetools-aspm.service'));
   await assert.rejects(() => client.aspmExclude(['0000:03:00.0;id']), /unerlaubte Zeichen|ungültige Adresse/);
   await assert.rejects(() => client.aspmOff('kaputt'), /aspm-off/);
+});
+
+test('ZFS-Scrub über das echte Prüfskript: starten, abbrechen, unbekannter Pool', async () => {
+  await client.scrub('tank', 'start');
+  await client.scrub('rpool', 'stop');
+  assert.ok(log().includes('zpool scrub tank'));
+  assert.ok(log().includes('zpool scrub -s rpool'));
+  await assert.rejects(() => client.scrub('gibtsnicht', 'start'), /unbekannter Pool/);
+  await assert.rejects(() => client.scrub('tank', 'pause'), /unbekannte Aktion/);
 });

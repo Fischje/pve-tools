@@ -153,6 +153,14 @@ export function createApp({ db, engine, auth, allowPublic = false, provisioner =
       const b = await readBody(req);
       try { return send(res, 200, { ok: true, text: await engine.energyAction(hostId, b.action, b.arg) }); } catch (e) { return send(res, 400, { error: e.message }); }
     }
+    if ((m = /^\/api\/hosts\/([^/]+)\/scrub$/.exec(url.pathname)) && req.method === 'POST') {
+      const hostId = decodeURIComponent(m[1]);
+      if (!engine.hosts.some((h) => h.id === hostId)) return send(res, 404, { error: 'Host unbekannt' });
+      const b = await readBody(req);
+      if (typeof b.pool !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}$/.test(b.pool)) return send(res, 400, { error: 'Ungültiger Poolname' });
+      try { await engine.scrubAction(hostId, b.pool, b.action); } catch (e) { return send(res, 400, { error: e.message }); }
+      return send(res, 200, { ok: true });
+    }
     if ((m = /^\/api\/hosts\/([^/]+)\/snapshots$/.exec(url.pathname)) && req.method === 'POST') {
       const hostId = decodeURIComponent(m[1]);
       if (!engine.hosts.some((h) => h.id === hostId)) return send(res, 404, { error: 'Host unbekannt' });

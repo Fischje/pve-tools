@@ -300,6 +300,21 @@ export class Engine {
     try { this.db.setSetting(`energy:${hostId}`, JSON.stringify({ ...(await c.energy()), ts: this.now().getTime() })); } catch (e) { this.log(`[${hostId}] Energie: ${e.message}`); }
     return out;
   }
+  /** ZFS-Scrub eines Pools starten oder abbrechen. Danach wird nur der Pool-Zustand neu gelesen (ohne SMART), damit die Anzeige sofort stimmt. */
+  async scrubAction(hostId, pool, action) {
+    if (!['start', 'stop'].includes(action)) throw new Error('Unbekannte Aktion');
+    const hs = this.db.getHostState(hostId);
+    if (!hs?.reachable) throw new Error('Der Host ist nicht erreichbar.');
+    if (!(hs.pools ?? []).some((p) => p.name === pool)) throw new Error('Pool unbekannt');
+    const c = this.client(hostId);
+    await c.scrub(pool, action);
+    this.event(hostId, null, action === 'start' ? `Scrub auf Pool ${pool} von Hand gestartet` : `Scrub auf Pool ${pool} von Hand abgebrochen`);
+    try {
+      const now = this.now(), list = await c.zpoolList().catch(() => ({}));
+      const pools = (await c.zpool()).map((p) => ratePool({ ...p, ...(list[p.name] ?? {}) }, now));
+      this.db.setHostState(hostId, { ...this.db.getHostState(hostId), pools });
+    } catch (e) { this.log(`[${hostId}] Pools nach Scrub: ${e.message}`); }
+  }
   async setSnapSwitch(hostId, on) { this.snapGuard(hostId); await this.client(hostId).snapSwitch(on); this.event(hostId, null, `Snapshots ${on ? 'eingeschaltet' : 'ausgeschaltet'}`); this.pollBackups(hostId, this.client(hostId), this.now(), true).catch(() => {}); }
 
   async startNow(hostId, serial, plan, origin) {

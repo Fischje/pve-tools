@@ -13,9 +13,10 @@ function as(json, device, serial, model, capBytes) {
 }
 
 /** Pool-Beschreibung -> Text im Format von `zpool status -p`. Gerätenamen wie in /dev/disk/by-id (mit Seriennummer). */
-function zpoolStatusText(pools) {
+const SCRUB_RUNNING = 'scrub in progress since Tue Nov  3 10:00:00 2026\n\t1.20T scanned at 1.0G/s, 400G issued at 500M/s, 3.00T total\n\t10.00% done, 05:00:00 to go';
+function zpoolStatusText(pools, scrubbing = new Set()) {
   return pools.map((p) => {
-    const lines = [`  pool: ${p.name}`, ` state: ${p.state ?? 'ONLINE'}`, `  scan: ${p.scan ?? 'scrub repaired 0B in 05:10:12 with 0 errors on Sun Oct 11 05:34:13 2026'}`, 'config:', '', '\tNAME                                              STATE     READ WRITE CKSUM',
+    const lines = [`  pool: ${p.name}`, ` state: ${p.state ?? 'ONLINE'}`, `  scan: ${scrubbing.has(p.name) ? SCRUB_RUNNING : scrubbing.canceled?.has(p.name) ? 'scrub canceled on Tue Nov  3 10:30:00 2026' : p.scan ?? 'scrub repaired 0B in 05:10:12 with 0 errors on Sun Oct 11 05:34:13 2026'}`, 'config:', '', '\tNAME                                              STATE     READ WRITE CKSUM',
       `\t${p.name.padEnd(49)} ${(p.state ?? 'ONLINE').padEnd(9)} 0 0 0`];
     for (const v of p.vdevs) {
       const row = (name, state, r, w, c, ind) => `\t${' '.repeat(ind)}${name}`.padEnd(51) + ` ${state.padEnd(9)} ${String(r).padStart(4)} ${String(w).padStart(5)} ${String(c).padStart(5)}`;
@@ -82,7 +83,7 @@ export class DemoWorld {
   constructor(clock, opts = {}) {
     const def = demoDefinition();
     this.clock = clock; this.opts = opts; this.hosts = def.hosts;
-    this.state = new Map(def.hosts.map((h) => [h.id, { up: true, bootAt: clock().getTime() - h.uptime * 1000, disks: new Map(def.disks[h.id].map((j) => [j.device.name, { json: j, running: null }])), scrub: false }]));
+    this.state = new Map(def.hosts.map((h) => [h.id, { up: true, bootAt: clock().getTime() - h.uptime * 1000, disks: new Map(def.disks[h.id].map((j) => [j.device.name, { json: j, running: null }])), scrubbing: Object.assign(new Set(), { canceled: new Set() }) }]));
   }
   /** Freigegebene Rechtegruppen je Host (Demo). */
   rightsOf(id) { return this.rights?.get(id) ?? { pve: ['snapshots', 'backup-starten'], router: ['backup-starten', 'energie'], pbs: ['herunterfahren'] }[id] ?? []; }
@@ -105,7 +106,8 @@ export class DemoWorld {
     return lines.map((t, i) => ({ n: i + 1, t }));
   }
   setUp(hostId, up) { const s = this.state.get(hostId); s.up = up; if (up) s.bootAt = this.clock().getTime(); }
-  setScrub(hostId, v) { this.state.get(hostId).scrub = v; }
+  /** Scrub auf dem ersten Pool des Hosts (oder dem genannten) laufen lassen bzw. beenden. */
+  setScrub(hostId, v, pool = this.hosts.find((x) => x.id === hostId).pools[0]?.name) { const s = this.state.get(hostId).scrubbing; if (v) s.add(pool); else s.delete(pool); }
   disk(hostId, dev) { return this.state.get(hostId).disks.get(dev); }
 
   /** Laufende Tests, die ihre Zeit erreicht haben, beenden und ins Testprotokoll schreiben. */
@@ -189,7 +191,20 @@ export class DemoTransport {
       case 'autosnap': { if (this.id === 'pbs') return ok(''); return ok(demoAutosnapText(this.id, w.clock(), { cronOff: !!st.cronOff, off: !!st.snapOff, conf: this.id === 'pve' ? (st.conf ??= { KEEP_HOURLY: 8, KEEP_WEEKLY: 1, KEEP_MONTHLY: 1, PAUSE_DAY: 1, MONTHLY_DAY: 1, TAG: 'autosnap', ONLY_RUNNING: 1 }) : null })); }
       case 'uptime': return ok(String((w.clock().getTime() - st.bootAt) / 1000));
       case 'list': return ok({ blockdevices: [...st.disks.values()].map((d) => ({ name: d.json.device.name.slice(5), type: 'disk', model: d.json.model_name, serial: d.json.serial_number, size: d.json.user_capacity.bytes, rota: d.json.rotation_rate > 0, tran: d.json.device.protocol === 'NVMe' ? 'nvme' : 'sata' })) });
-      case 'zpool': { const h = w.hosts.find((x) => x.id === this.id); const t = zpoolStatusText(h.pools); return ok(st.scrub ? t.replace(/scrub repaired[^\n]*/, 'scrub in progress since Tue Nov  3 10:00:00 2026\n\t1.20T scanned at 1.0G/s, 400G issued at 500M/s, 3.00T total\n\t10.00% done, 05:00:00 to go') : t); }
+      case 'zpool': { const h = w.hosts.find((x) => x.id === this.id); return ok(zpoolStatusText(h.pools, st.scrubbing)); }
+      case 'scrub': {
+        const h = w.hosts.find((x) => x.id === this.id);
+        if (!h.pools.some((p) => p.name === a[1])) return { code: 64, stdout: '', stderr: `gate: unbekannter Pool: ${a[1]}` };
+        if (a[2] === 'start') {
+          if (st.scrubbing.has(a[1])) return { code: 1, stdout: '', stderr: `cannot scrub ${a[1]}: currently scrubbing; use 'zpool scrub -s' to cancel the current scrub` };
+          st.scrubbing.add(a[1]); st.scrubbing.canceled.delete(a[1]); return ok('');
+        }
+        if (a[2] === 'stop') {
+          if (!st.scrubbing.has(a[1])) return { code: 1, stdout: '', stderr: `cannot cancel scrubbing ${a[1]}: there is no active scrub` };
+          st.scrubbing.delete(a[1]); st.scrubbing.canceled.add(a[1]); return ok('');
+        }
+        return { code: 64, stdout: '', stderr: 'gate: unbekannte Aktion' };
+      }
       case 'zpoollist': { const h = w.hosts.find((x) => x.id === this.id); return ok(zpoolListText(h.pools)); }
       case 'smart': return ok(w.view(this.id, a[1]));
       case 'test': case 'select': {
