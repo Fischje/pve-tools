@@ -469,7 +469,7 @@ async function openDetail(host, d) {
   document.body.append(dlg); dlg.showModal();
 }
 
-const viewHostPage = () => (stats && tests ? hostPage({ data, stats, tests }) : h('p', { class: 'empty' }, 'Lade …'));
+const viewHostPage = () => (stats && tests ? hostPage({ data, stats, tests, backups }) : h('p', { class: 'empty' }, 'Lade …'));
 
 // ---------- Rahmen ----------
 function loginView() {

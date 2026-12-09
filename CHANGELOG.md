@@ -3,6 +3,11 @@
 Neueste Version oben. Die Oberfläche liest die Versionsnummer und die letzten Einträge aus dieser Datei.
 Bei jeder Auslieferung die dritte Stelle hochzählen und hier einen Eintrag ergänzen (siehe `CLAUDE.md`).
 
+## 0.6.16 – 2026-12-09
+- Hosts im Detail: Das Menü links ist aufgeräumt. Es zeigt nur die Hosts, aufgeklappt ist nur der gewählte. Die Platten-Liste darin ist eingeklappt und lässt sich mit „Platten“ aufklappen. Ein farbiger Punkt zeigt, ob eine Platte auffällig ist.
+- Hosts im Detail: Beim PBS steht oben neben „Jetzt abfragen“ ein Knopf „PBS einschalten (Magic Packet)“ bzw. „PBS herunterfahren“, je nachdem, ob er läuft.
+- Backups & Snapshots: Dort gibt es diese Knöpfe nicht mehr, nur noch den Zustand des PBS und einen Verweis zu „Hosts im Detail“.
+
 ## 0.6.15 – 2026-12-09
 - Hosts im Detail: Jeder ZFS-Pool hat jetzt einen Knopf „Scrub starten“, im Reiter „ZFS-Pools“ und in der Pool-Tabelle auf dem Überblick. Während der Scrub läuft, siehst du den Fortschritt und kannst ihn mit „Scrub abbrechen“ beenden. Läuft gerade ein Resilver, gibt es keinen Knopf.
 - Solange ein Scrub läuft, startet das Tool wie bisher keine Plattentests, damit sich beide nicht ausbremsen.

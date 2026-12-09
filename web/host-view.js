@@ -2,13 +2,14 @@
 import { h, HOURS_HINT, fmtCount, KIND, LABEL, ICON, fmtSize, fmtAge, fmtUp, fmtDT, fmtDate, pill, statusPill, meter, fact, ctx, topFinding, kpiBox } from './dom.js';
 import { runningPanel, hostTestsPanel, allTestsPanel } from './tests-view.js';
 import { hostBody } from './stats-view.js';
+import { pbsPowerButton } from './backups-view.js';
 
 const ORDER = ['ok', 'watch', 'replace', 'critical'];
 const worst = (levels) => levels.reduce((a, l) => (ORDER.indexOf(l) > ORDER.indexOf(a) ? l : a), 'ok');
 const hostLevel = (host) => (host.reachable || host.disks.length ? worst([...host.disks.map((d) => d.level).filter((l) => ORDER.includes(l)), ...host.pools.map((p) => p.level)]) : 'unknown');
 const dot = (level) => h('span', { class: `dot ${level}`, 'aria-hidden': 'true' });
 
-const sel = { hostId: null, tab: 'overview', focus: null, pending: null };
+const sel = { hostId: null, tab: 'overview', focus: null, pending: null, disksOpen: new Set() };
 const TABS = [['overview', 'Überblick'], ['disks', 'Platten'], ['zfs', 'ZFS-Pools'], ['tests', 'Tests'], ['stats', 'Statistik']];
 
 const SECTION = { data: 'Daten', logs: 'Log (SLOG, schnelle Schreib-Zwischenablage)', cache: 'Lese-Cache (L2ARC)', spares: 'Ersatzplatten (Spare)', special: 'Special (Metadaten)', dedup: 'Deduplizierung' };
@@ -133,10 +134,19 @@ function menu(data) {
     const active = host.id === sel.hostId;
     const item = (label, tab, focus, level, subtitle) => h('button', { class: `navitem${active && sel.tab === tab && (sel.focus ?? null) === (focus ?? null) ? ' on' : ''}`, onclick: () => go(host.id, tab, focus), 'aria-current': active && sel.tab === tab && (sel.focus ?? null) === (focus ?? null) ? 'true' : null },
       level ? dot(level) : null, h('span', { class: 'nl' }, label), subtitle ? h('span', { class: 'sub' }, subtitle) : null);
-    return h('div', { class: `navhost${active ? ' active' : ''}` }, h('button', { class: 'navhead', onclick: () => go(host.id, 'overview', null) }, dot(hostLevel(host)), h('b', {}, host.label), h('span', { class: 'sub' }, host.reachable ? 'online' : 'offline')),
+    const head = h('button', { class: 'navhead', 'aria-expanded': String(active), onclick: () => go(host.id, 'overview', null) }, dot(hostLevel(host)), h('b', {}, host.label), h('span', { class: 'sub' }, host.reachable ? 'online' : 'offline'), h('span', { class: 'navarrow', 'aria-hidden': 'true' }, active ? '▾' : '▸'));
+    // Nur der gewählte Host ist aufgeklappt; die übrigen stehen als einzelne Zeile da.
+    if (!active) return h('div', { class: 'navhost' }, head);
+    // Die Platten-Liste ist eingeklappt, außer man klappt sie auf oder eine Platte ist gewählt.
+    const disksOpen = sel.disksOpen.has(host.id) || sel.tab === 'disks';
+    const toggle = () => { if (sel.disksOpen.has(host.id)) sel.disksOpen.delete(host.id); else sel.disksOpen.add(host.id); ctx.render(); };
+    const worstDisk = worst(host.disks.map((d) => d.level).filter((l) => ORDER.includes(l)));
+    return h('div', { class: 'navhost active' }, head,
       item('Überblick', 'overview', null),
       host.pools.length ? [h('div', { class: 'navgroup' }, 'ZFS-Pools'), host.pools.map((p) => item(p.name, 'zfs', p.name, p.level, p.cap != null ? `${p.cap} %` : ''))] : null,
-      host.disks.length ? [h('div', { class: 'navgroup' }, `Platten (${host.disks.length})`), host.disks.map((d) => item(d.model, 'disks', d.serial, d.level, d.device.replace('/dev/', '')))] : null,
+      host.disks.length ? [h('button', { class: 'navgroup navfold', 'aria-expanded': String(disksOpen), disabled: sel.tab === 'disks', title: sel.tab === 'disks' ? '' : disksOpen ? 'Platten einklappen' : 'Platten aufklappen', onclick: toggle },
+        h('span', { 'aria-hidden': 'true' }, disksOpen ? '▾ ' : '▸ '), `Platten (${host.disks.length})`, !disksOpen ? dot(worstDisk) : null),
+        disksOpen ? host.disks.map((d) => item(d.model, 'disks', d.serial, d.level, d.device.replace('/dev/', ''))) : null] : null,
       item('Tests', 'tests', null), item('Statistik', 'stats', null));
   }));
   const select = h('select', { class: 'navselect', 'aria-label': 'Host und Platte wählen', onchange: (e) => { const [hid, tab, ...rest] = e.target.value.split('|'); go(hid, tab, rest.join('|') || null); } },
@@ -148,12 +158,14 @@ function menu(data) {
   return [tree, select];
 }
 
-export function hostPage({ data, stats, tests }) {
+export function hostPage({ data, stats, tests, backups }) {
   if (!data.hosts.length) return h('p', { class: 'empty' }, 'Noch keine Hosts eingerichtet. Siehe Reiter „Hosts einrichten“.');
   if (!data.hosts.some((x) => x.id === sel.hostId)) { sel.hostId = data.hosts[0].id; sel.tab = 'overview'; sel.focus = null; }
   const host = data.hosts.find((x) => x.id === sel.hostId);
   const tabs = h('div', { class: 'tabs2', role: 'tablist', 'aria-label': `Bereiche von ${host.label}` }, TABS.map(([id, t]) => h('button', { role: 'tab', 'aria-selected': String(sel.tab === id), onclick: () => go(host.id, id, null) }, t,
     id === 'disks' ? h('span', { class: 'badge' }, host.disks.length) : id === 'zfs' ? h('span', { class: 'badge' }, host.pools.length) : id === 'tests' && tests.running.some((r) => r.hostId === host.id) ? h('span', { class: 'run-dot', 'aria-label': 'Test läuft' }) : null)));
+  // Der PBS (laut Backup-Steuerung) bekommt Knöpfe zum Einschalten per Magic Packet und zum Herunterfahren.
+  const pbsCtl = backups?.control?.pbs?.id === host.id ? backups.control : null;
   let body;
   if (sel.tab === 'disks') body = disksTab(host);
   else if (sel.tab === 'zfs') body = zfsTab(host);
@@ -161,7 +173,7 @@ export function hostPage({ data, stats, tests }) {
   else if (sel.tab === 'stats') body = hostBody(stats, data, host.id);
   else body = overviewTab(host, data, stats, tests);
   const page = h('div', { class: 'hostpage' }, h('aside', {}, menu(data)),
-    h('div', { class: 'hostmain' }, h('div', { class: 'host-head' }, dot(hostLevel(host)), h('h2', {}, host.label), h('span', { class: 'state' }, host.reachable ? `erreichbar · ${host.disks.length} ${host.disks.length === 1 ? 'Platte' : 'Platten'} · ${host.pools.length} ${host.pools.length === 1 ? 'Pool' : 'Pools'}` : 'nicht erreichbar'), h('span', { class: 'spacer' }), h('button', { onclick: () => ctx.act(() => ctx.api('POST', `/api/hosts/${host.id}/poll`, {}), 'Aktualisiert.') }, 'Jetzt abfragen')), tabs, body));
+    h('div', { class: 'hostmain' }, h('div', { class: 'host-head' }, dot(hostLevel(host)), h('h2', {}, host.label), h('span', { class: 'state' }, host.reachable ? `erreichbar · ${host.disks.length} ${host.disks.length === 1 ? 'Platte' : 'Platten'} · ${host.pools.length} ${host.pools.length === 1 ? 'Pool' : 'Pools'}` : 'nicht erreichbar'), h('span', { class: 'spacer' }), pbsCtl ? pbsPowerButton(pbsCtl) : null, h('button', { onclick: () => ctx.act(() => ctx.api('POST', `/api/hosts/${host.id}/poll`, {}), 'Aktualisiert.') }, 'Jetzt abfragen')), tabs, body));
   const pend = sel.pending; sel.pending = null;
   if (sel.focus) queueMicrotask(() => {
     const el = document.getElementById(sel.tab === 'zfs' ? `pool-${host.id}-${sel.focus}` : `disk-${sel.focus}`);

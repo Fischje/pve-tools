@@ -157,6 +157,9 @@ svg.chart text.cell-num { fill: #fff; font-weight: 650; font-size: 10px; }
 .hostnav details { border-bottom: 1px solid var(--line); padding: 4px 0; } .hostnav details:last-child { border: 0; }
 .hostnav summary { cursor: pointer; display: flex; align-items: center; gap: 8px; padding: 6px 6px; border-radius: 8px; list-style: none; }
 .hostnav summary::-webkit-details-marker { display: none; } .hostnav summary::before { content: '▸'; color: var(--muted); } .hostnav details[open] > summary::before { content: '▾'; }
+.navfold { display: flex; align-items: center; gap: 6px; width: 100%; text-align: left; border: 0; background: transparent; border-radius: 8px; cursor: pointer; }
+.navfold:hover:not(:disabled) { background: var(--panel2); } .navfold:disabled { cursor: default; opacity: 1; }
+.navarrow { margin-left: auto; color: var(--muted); }
 .navgroup { font-size: .72rem; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); padding: 8px 8px 2px 24px; }
 .navitem { display: flex; align-items: center; gap: 8px; width: 100%; text-align: left; border: 0; background: transparent; border-radius: 8px; padding: 5px 8px 5px 24px; }
 .navitem .nl { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: .9rem; } .navitem .sub { font-size: .75rem; }

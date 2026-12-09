@@ -192,7 +192,7 @@ function overviewTab(b, data) {
   });
   return [kpis,
     c ? h('section', { class: 'panel' }, h('div', { class: 'card-title' }, h('h2', {}, 'Backup-Lauf'), h('span', { class: 'spacer' }), h('button', { onclick: () => goTab('lauf') }, 'Öffnen')),
-      pbsPower(c), jobBox(c.job?.phase === 'läuft' ? c.job : null, 'Aktueller Lauf', now) ?? jobBox(c.last, 'Letzter Lauf des Tools', now) ?? h('p', { class: 'sub' }, 'Das Tool hat noch keinen Backup-Lauf gesteuert.')) : null,
+      pbsPower(c, { buttons: false }), jobBox(c.job?.phase === 'läuft' ? c.job : null, 'Aktueller Lauf', now) ?? jobBox(c.last, 'Letzter Lauf des Tools', now) ?? h('p', { class: 'sub' }, 'Das Tool hat noch keinen Backup-Lauf gesteuert.')) : null,
     h('div', { class: 'grid' }, cards)];
 }
 
@@ -232,25 +232,35 @@ function manualDialog(c) {
   document.body.append(dlg); dlg.showModal();
 }
 
-/** Knöpfe zum Ein- und Ausschalten des PBS mit kurzer Erklärung. */
-function pbsPower(c) {
-  const act = (body, okText) => ctx.act(() => ctx.api('POST', '/api/backups/control', body), okText);
+/**
+ * Zustand des PBS mit kurzer Erklärung. Mit `buttons` (Hosts im Detail) auch die Knöpfe zum Ein- und Ausschalten,
+ * sonst (Backup-Seite) nur ein Verweis dorthin.
+ */
+export function pbsPower(c, { buttons = true } = {}) {
   const on = c.pbs.reachable, running = c.job?.phase === 'läuft';
   return h('div', { class: `finding ${on ? 'ok' : 'info'}` },
     h('b', {}, `${c.pbs.label}: ${on ? 'läuft' : 'aus oder nicht erreichbar'}`),
     h('div', { class: 'sub' }, on
       ? (running ? 'Gerade läuft ein Backup-Lauf. Danach fährt das Tool den PBS herunter, wenn alles geklappt hat und heute ein Backup-Tag ist.' : 'Ohne Backup-Lauf bleibt der PBS an, bis du ihn herunterfährst.')
-      : (c.wol?.mac ? `Einschalten schickt ein Magic Packet an ${c.wol.mac}. Fährt er an einem Backup-Tag hoch, sichert das Tool danach automatisch.` : 'Zum Einschalten fehlt noch die MAC-Adresse. Sie wird gelernt, sobald der PBS einmal läuft, oder du trägst sie unten ein.')),
-    h('div', { class: 'actions' },
-      on ? h('button', { disabled: running || !c.pbs.rightShutdown, title: !c.pbs.rightShutdown ? 'Recht „Herunterfahren“ fehlt auf dem PBS' : running ? 'Erst den Backup-Lauf abwarten' : '',
-        onclick: () => {
-          if (!confirm(`${c.pbs.label} jetzt herunterfahren? Laufende Wiederherstellungen oder Prüfungen auf dem PBS werden dabei abgebrochen.`)) return;
-          ctx.act(async () => {
-            try { await ctx.api('POST', '/api/backups/control', { action: 'poweroff' }); }
-            catch (e) { if (e.code !== 'unsicher' || !confirm(e.message)) throw e; await ctx.api('POST', '/api/backups/control', { action: 'poweroff', force: true }); }
-          }, 'Der PBS fährt in 20 Sekunden herunter.');
-        } }, 'PBS herunterfahren')
-        : h('button', { class: 'primary', disabled: !c.wol?.mac, onclick: () => act({ action: 'wake' }, 'Magic Packet gesendet. Der PBS sollte in 1–2 Minuten erreichbar sein.') }, 'PBS einschalten')));
+      : (c.wol?.mac ? `Einschalten schickt ein Magic Packet an ${c.wol.mac}. Fährt er an einem Backup-Tag hoch, sichert das Tool danach automatisch.` : 'Zum Einschalten fehlt noch die MAC-Adresse. Sie wird gelernt, sobald der PBS einmal läuft, oder du trägst sie unter „Backups & Snapshots“ → „Backup-Lauf“ ein.')),
+    h('div', { class: 'actions' }, buttons ? pbsPowerButton(c)
+      : h('button', { onclick: () => ctx.nav?.({ view: 'host', hostId: c.pbs.id, hostTab: 'overview' }) }, on ? 'Herunterfahren unter „Hosts im Detail“' : 'Einschalten unter „Hosts im Detail“')));
+}
+
+/** Ein Knopf: „PBS einschalten“ (Magic Packet) oder „PBS herunterfahren“, je nach Zustand. */
+export function pbsPowerButton(c) {
+  const on = c.pbs.reachable, running = c.job?.phase === 'läuft';
+  if (on) {
+    return h('button', { disabled: running || !c.pbs.rightShutdown, title: !c.pbs.rightShutdown ? 'Recht „Herunterfahren“ fehlt auf dem PBS' : running ? 'Erst den Backup-Lauf abwarten' : '',
+      onclick: () => {
+        if (!confirm(`${c.pbs.label} jetzt herunterfahren? Laufende Wiederherstellungen oder Prüfungen auf dem PBS werden dabei abgebrochen.`)) return;
+        ctx.act(async () => {
+          try { await ctx.api('POST', '/api/backups/control', { action: 'poweroff' }); }
+          catch (e) { if (e.code !== 'unsicher' || !confirm(e.message)) throw e; await ctx.api('POST', '/api/backups/control', { action: 'poweroff', force: true }); }
+        }, 'Der PBS fährt in 20 Sekunden herunter.');
+      } }, 'PBS herunterfahren');
+  }
+  return h('button', { class: 'primary', disabled: !c.wol?.mac, title: c.wol?.mac ? '' : 'MAC-Adresse fehlt noch', onclick: () => ctx.act(() => ctx.api('POST', '/api/backups/control', { action: 'wake' }), 'Magic Packet gesendet. Der PBS sollte in 1–2 Minuten erreichbar sein.') }, 'PBS einschalten (Magic Packet)');
 }
 function wolHint(c) {
   const l = c.wol?.learned;
@@ -297,7 +307,7 @@ function laufTab(b) {
     } catch (e) { out.replaceChildren(h('div', { class: 'banner warn' }, e.message)); }
   };
   const save = () => act({ action: 'settings', settings: collect() }, 'Einstellungen gespeichert.');
-  const status = h('section', { class: 'panel' }, h('h2', {}, 'Status'), pbsPower(c),
+  const status = h('section', { class: 'panel' }, h('h2', {}, 'Status'), pbsPower(c, { buttons: false }),
     h('div', { class: 'finding info' },
       h('b', {}, s.backupDays.length ? `Backup-Tage: ${dayNames(s.backupDays)}` : 'Keine Backup-Tage gewählt: es wird nur von Hand gesichert'),
       h('div', { class: 'sub' }, `${s.autoWake && s.backupDays.length ? `An Backup-Tagen schaltet das Tool den PBS um ${s.wakeTime} Uhr per Wake-on-LAN ein. ` : ''}Fährt der PBS an einem Backup-Tag hoch, wartet das Tool ${s.waitAfterBootMin} min und sichert dann Host für Host. Nach dem geplanten Lauf wird der PBS nur bei vollständigem Erfolg heruntergefahren${s.shutdown ? '' : ' (ausgeschaltet: er bleibt immer an)'}. An anderen Tagen und nach einem Lauf von Hand bleibt er an.`),
