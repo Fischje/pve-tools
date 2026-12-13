@@ -3,6 +3,10 @@
 Neueste Version oben. Die Oberfläche liest die Versionsnummer und die letzten Einträge aus dieser Datei.
 Bei jeder Auslieferung die dritte Stelle hochzählen und hier einen Eintrag ergänzen (siehe `CLAUDE.md`).
 
+## 0.6.18 – 2026-12-13
+- PBS ein- und ausschalten: Nach „PBS einschalten“ oder „PBS herunterfahren“ schaut das Tool jetzt alle 15 Sekunden nach, bis der PBS wirklich an bzw. aus ist (beim Einschalten bis zu 8 Minuten, beim Herunterfahren bis zu 3 Minuten). Die Seite zeigt den neuen Zustand dann von selbst, „Jetzt abfragen“ ist nicht mehr nötig. Das gilt auch für das automatische Einschalten am Backup-Tag und das Herunterfahren nach dem Backup-Lauf.
+- Während des Wartens steht beim Host „fährt hoch …“ bzw. „fährt herunter …“, und die Seite lädt alle 5 statt alle 20 Sekunden neu.
+
 ## 0.6.17 – 2026-12-09
 - Hosts im Detail: Kann der PBS nicht per Knopf heruntergefahren werden, steht jetzt sichtbar darunter, warum. Meist fehlt das Recht „Herunterfahren“, und der Knopf „Recht freigeben“ führt direkt zu „Skript aktualisieren“. Bisher war der Knopf nur ausgegraut.
 - Die Hinweise zum Ausschalten des PBS verweisen jetzt auf „Hosts im Detail“ statt auf „Backups & Snapshots“.

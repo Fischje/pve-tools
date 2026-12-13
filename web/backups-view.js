@@ -257,10 +257,10 @@ export function pbsPowerButton(c) {
         ctx.act(async () => {
           try { await ctx.api('POST', '/api/backups/control', { action: 'poweroff' }); }
           catch (e) { if (e.code !== 'unsicher' || !confirm(e.message)) throw e; await ctx.api('POST', '/api/backups/control', { action: 'poweroff', force: true }); }
-        }, 'Der PBS fährt in 20 Sekunden herunter.');
+        }, 'Der PBS fährt in 20 Sekunden herunter. Die Seite zeigt es von selbst, sobald er aus ist.');
       } }, 'PBS herunterfahren');
   }
-  return h('button', { class: 'primary', disabled: !c.wol?.mac, title: c.wol?.mac ? '' : 'MAC-Adresse fehlt noch', onclick: () => ctx.act(() => ctx.api('POST', '/api/backups/control', { action: 'wake' }), 'Magic Packet gesendet. Der PBS sollte in 1–2 Minuten erreichbar sein.') }, 'PBS einschalten (Magic Packet)');
+  return h('button', { class: 'primary', disabled: !c.wol?.mac, title: c.wol?.mac ? '' : 'MAC-Adresse fehlt noch', onclick: () => ctx.act(() => ctx.api('POST', '/api/backups/control', { action: 'wake' }), 'Magic Packet gesendet. Der PBS sollte in 1–2 Minuten erreichbar sein, die Seite zeigt es von selbst.') }, 'PBS einschalten (Magic Packet)');
 }
 function wolHint(c) {
   const l = c.wol?.learned;

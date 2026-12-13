@@ -21,9 +21,11 @@ export function defaultsForHost(host) {
 }
 
 export class Engine {
-  constructor({ db, hosts, makeClient, now = () => new Date(), log = () => {} }) {
+  constructor({ db, hosts, makeClient, now = () => new Date(), log = () => {}, sleep = null }) {
     this.db = db; this.hosts = hosts; this.makeClient = makeClient; this.now = now; this.log = log;
-    this.clients = new Map(); this.lastDecision = new Map(); this.busy = new Set(); this.snapRunning = new Map();
+    // Warten zwischen zwei Blicken bei watchPower; unref, damit ein offenes Beobachten den Prozess (z. B. Tests) nicht aufhält
+    this.sleep = sleep ?? ((ms) => new Promise((r) => { const t = setTimeout(r, ms); t.unref?.(); }));
+    this.clients = new Map(); this.lastDecision = new Map(); this.busy = new Set(); this.snapRunning = new Map(); this.watches = new Map();
     this.orch = new Orchestrator(this);
     this.power = new PowerMeters(this);
   }
@@ -42,6 +44,32 @@ export class Engine {
     let s = {}; try { s = JSON.parse(this.db.getSetting('polling') ?? '{}'); } catch { /* Standard */ }
     const n = (v, d, lo, hi) => { const x = Number(v); return Number.isInteger(x) ? Math.max(lo, Math.min(hi, x)) : d; };
     return { idleMinutes: n(s.idleMinutes, 30, 5, 240), offlineMinutes: n(s.offlineMinutes, 30, 5, 240), runningMinutes: n(s.runningMinutes, 5, 2, 30) };
+  }
+
+  /**
+   * Nach Einschalten oder Herunterfahren den Host kurz eng beobachten, bis er den erwarteten Zustand erreicht hat
+   * (oder die Zeit um ist). So zeigt die Oberfläche den Wechsel nach höchstens einer Viertelminute, ohne „Jetzt abfragen“
+   * und ohne auf den normalen Abfragerhythmus (bis zu Stunden) zu warten. Zwischendurch wird nur die Laufzeit gefragt;
+   * erst beim Wechsel folgt eine volle Abfrage. Ein neuer Aufruf für denselben Host ersetzt den alten.
+   */
+  watchPower(hostId, expectUp, { everyMs = 15000, tries = expectUp ? 32 : 12 } = {}) {
+    const w = { expectUp, since: this.now().getTime() };
+    this.watches.set(hostId, w);
+    const mine = () => this.watches.get(hostId) === w;
+    w.done = (async () => {
+      for (let i = 0; i < tries && mine(); i++) {
+        await this.sleep(everyMs);
+        if (!mine() || !this.hosts.some((x) => x.id === hostId)) break;
+        if (this.busy.has(hostId)) continue; // gerade läuft eine normale Abfrage
+        this.busy.add(hostId);
+        try {
+          const up = await this.client(hostId).uptime().then(() => true, () => false);
+          if (up === expectUp) { await this.pollHost(hostId); break; }
+        } catch (e) { this.log(`Beobachten ${hostId}: ${e.message}`); } finally { this.busy.delete(hostId); }
+      }
+      if (mine()) this.watches.delete(hostId);
+    })();
+    return w;
   }
 
   event(hostId, serial, text) { this.db.addEvent(this.now(), hostId, serial, text); this.log(`[${hostId}] ${text}`); }

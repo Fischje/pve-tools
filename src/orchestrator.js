@@ -274,7 +274,7 @@ export class Orchestrator {
     else if (allOk && s.shutdown && s.pbsHostId) {
       try {
         if (!this.engine.hostRights(s.pbsHostId).includes('herunterfahren')) job.shutdown = 'fehlt-recht';
-        else { await this.engine.client(s.pbsHostId).poweroff(); job.shutdown = 'angefordert'; }
+        else { await this.engine.client(s.pbsHostId).poweroff(); job.shutdown = 'angefordert'; this.engine.watchPower(s.pbsHostId, false); }
       } catch (e) { job.shutdown = 'fehler'; job.shutdownNote = e.message; }
     } else if (allOk) job.shutdown = 'aus';
     this.saveJob(job); this.db.setSetting(LAST_KEY, JSON.stringify(job));
@@ -322,6 +322,7 @@ export class Orchestrator {
     try { await this.sendWol(target.mac, { broadcast: target.broadcast }); } catch (e) { this.engine.log(`Wake-on-LAN: ${e.message}`); }
     this.db.setSetting(WAKE_KEY, JSON.stringify({ day: today, tries: tries + 1, ts: now.getTime() }));
     this.engine.event(s.pbsHostId, null, `Backup-Tag: PBS per Wake-on-LAN eingeschaltet (Versuch ${tries + 1} von 3)`);
+    this.engine.watchPower(s.pbsHostId, true);
     if (tries + 1 === 3) this.wakeCheckAt = now.getTime() + 10 * MIN;
   }
   /** Nach dem dritten Versuch: läuft er immer noch nicht, Meldung (einmal). */
@@ -345,6 +346,7 @@ export class Orchestrator {
     if (this.db.getHostState(s.pbsHostId)?.reachable) throw new Error('Der PBS läuft schon.');
     const r = await this.sendWol(t.mac, { broadcast: t.broadcast });
     this.engine.event(s.pbsHostId, null, `Einschalten per Wake-on-LAN angefordert (${t.mac}, ${r.packets} Pakete an ${r.targets.join(', ')})`);
+    this.engine.watchPower(s.pbsHostId, true);
     return r;
   }
   /** PBS von Hand herunterfahren. Nicht, solange das Tool gerade ein Backup steuert. */
@@ -372,6 +374,7 @@ export class Orchestrator {
     if (unknown.length && !force) throw Object.assign(new Error(`Ob auf ${unknown.join(', ')} gerade ein Backup läuft, kann das Tool nicht prüfen (Prüfskript zu alt oder keine Antwort). Trotzdem herunterfahren?`), { code: 'unsicher' });
     await this.engine.client(s.pbsHostId).poweroff();
     this.engine.event(s.pbsHostId, null, 'PBS wird von Hand heruntergefahren (in 20 Sekunden)');
+    this.engine.watchPower(s.pbsHostId, false);
   }
 
   /** Trockenlauf: was würde gestartet? Startet nichts. */

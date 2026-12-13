@@ -108,6 +108,7 @@ export function overview(engine) {
       hostSummary: { reachable: !!hs?.reachable },
       rights: engine.hostRights(host.id), gate: { version: hs?.gateVersion ?? null, expected: EXPECTED_GATE_VERSION, outdated: !!hs?.reachable && hs?.gateVersion != null && hs.gateVersion < EXPECTED_GATE_VERSION },
       decision: dec ? { action: dec.action, reason: dec.reason } : null,
+      powerWatch: engine.watches?.has(host.id) ? (engine.watches.get(host.id).expectUp ? 'hoch' : 'runter') : null,
       banner: bannerFor(host, s, st, hs, now),
       disks,
     };

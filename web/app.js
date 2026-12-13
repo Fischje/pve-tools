@@ -557,4 +557,9 @@ function nav(t) {
 Object.assign(ctx, { nav, act, api, setDialogOpen: (on) => { dialogOpen = on; if (!on) render(); }, startTest, abortTest, openDetail, diskCard, render: () => render(), openUpdate: (host) => { view = 'hosts'; wizard = { mode: 'update', host, step: 1 }; render(); window.scrollTo(0, 0); } });
 
 load();
-timer = setInterval(() => { if (view !== 'zeitplan' && view !== 'hosts' && !dialogOpen && !ui.dirty) load(true, true); }, 20000);
+// Alle 20 Sekunden neu laden; wartet ein Host gerade aufs Hoch- oder Herunterfahren, alle 5 Sekunden, damit der Wechsel gleich zu sehen ist.
+let lastAuto = Date.now();
+timer = setInterval(() => {
+  const due = Date.now() - lastAuto >= (data?.hosts?.some((x) => x.powerWatch) ? 5000 : 20000);
+  if (due && view !== 'zeitplan' && view !== 'hosts' && !dialogOpen && !ui.dirty) { lastAuto = Date.now(); load(true, true); }
+}, 5000);

@@ -250,6 +250,32 @@ test('Kein Backup-Tag: auch der geplante Lauf fährt nicht herunter; ein Lauf vo
   assert.deepEqual(calls('pbs'), ['poweroff']);
 });
 
+test('Nach Einschalten und Herunterfahren aktualisiert sich der Zustand von selbst (ohne „Jetzt abfragen“)', async () => {
+  const { o, engine, world, db } = await setup();
+  o.sendWol = async () => ({ packets: 3, targets: ['255.255.255.255'] });
+  await o.tick(); // MAC lernen
+  let sleeps = 0;
+  engine.sleep = async () => { sleeps++; };
+  await o.powerOff();
+  assert.equal(engine.watches.get('pbs')?.expectUp, false, 'beobachtet das Herunterfahren');
+  await engine.watches.get('pbs').done;
+  assert.equal(db.getHostState('pbs').reachable, false, 'als aus erkannt, ohne manuelle Abfrage');
+  assert.equal(engine.watches.has('pbs'), false);
+  // Einschalten: der PBS braucht drei Blicke, bis er erreichbar ist
+  sleeps = 0;
+  engine.sleep = async () => { sleeps++; if (sleeps === 3) world.setUp('pbs', true); };
+  const w = (await o.wake(), engine.watches.get('pbs'));
+  assert.equal(w.expectUp, true);
+  await w.done;
+  assert.equal(db.getHostState('pbs').reachable, true, 'als an erkannt');
+  assert.equal(sleeps, 3);
+  // Kommt er nicht hoch, endet das Beobachten nach der festen Zahl an Blicken
+  world.setUp('pbs', false); await engine.pollHost('pbs');
+  sleeps = 0; engine.sleep = async () => { sleeps++; };
+  await o.wake(); await engine.watches.get('pbs').done;
+  assert.equal(sleeps, 32); assert.equal(engine.watches.has('pbs'), false);
+});
+
 test('PBS einschalten (Wake-on-LAN) und von Hand herunterfahren', async () => {
   const { o, engine, world, calls } = await setup();
   const sent = [];
