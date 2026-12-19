@@ -3,6 +3,9 @@
 Neueste Version oben. Die Oberfläche liest die Versionsnummer und die letzten Einträge aus dieser Datei.
 Bei jeder Auslieferung die dritte Stelle hochzählen und hier einen Eintrag ergänzen (siehe `CLAUDE.md`).
 
+## 0.6.20 – 2026-12-19
+- Snapshot-Verlauf: Er war direkt nach dem Update leer, bis das Tool die Snapshots das nächste Mal abfragte (bis zu einer Stunde). Jetzt stehen die schon bekannten Snapshots sofort drin.
+
 ## 0.6.19 – 2026-12-19
 - Backups & Snapshots, Reiter „Snapshots“: Neuer Abschnitt „Verlauf“. Er zeigt für die letzten 30 Tage jeden Snapshot-Lauf (stündlich, wöchentlich, monatlich oder von Hand) mit den CTs und VMs, die dabei gesnapshottet wurden. Mit einem Klick auf den Lauf siehst du die Gäste einzeln und ob der Snapshot noch vorhanden ist oder wann er gelöscht wurde.
 - Das Tool merkt sich dafür jeden Snapshot, den es sieht, auch wenn autosnap ihn später wieder löscht. Der Verlauf füllt sich also ab diesem Update nach und nach.

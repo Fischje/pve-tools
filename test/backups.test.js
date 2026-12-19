@@ -2,6 +2,9 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { parseGuests, parseSnapshots, parseTasks, parseVzdumpLog, parseAutosnap, describeCron, summarizeRun, failureCause, groupSnapRuns } from '../src/backups.js';
 import { openDb } from '../src/db.js';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
 
 test('Gäste: LXC und VMs mit Tags, Status und Vorlagen', () => {
   const g = parseGuests('lxc\t[{"vmid":109,"name":"nginx","status":"running","tags":"autosnap;community-script;proxy"},{"vmid":141,"name":"media","status":"stopped","tags":""}]\nqemu\t[{"vmid":100,"name":"vm","status":"running","template":1}]\nmuell\t[]\nlxc\tkaputt');
@@ -161,4 +164,15 @@ test('Snapshot-Verlauf: gelöschte Snapshots bleiben in der Datenbank, mit Zeitp
   assert.deepEqual(db.snapsOf('pve').map((x) => x.name), ['autohourly1']);
   const h = db.snapHistory('pve', 0);
   assert.deepEqual(h.map((x) => [x.name, x.type, x.gone]), [['autohourly1', 'lxc', null], ['autohourly0', 'lxc', T + 60e3]]);
+});
+
+test('Snapshot-Verlauf: beim ersten Start mit den schon gelesenen Snapshots gefüllt', () => {
+  const dir = mkdtempSync(path.join(tmpdir(), 'snapseen-'));
+  let db = openDb(dir);
+  db.replaceGuests('pve', [{ vmid: 112, type: 'lxc', name: 'dns', status: 'running', tags: [], template: false }], new Date());
+  db.replaceSnaps('pve', [{ type: 'lxc', vmid: 112, name: 'autohourly1', label: 'hourly', ts: 1000 }]);
+  db.raw.exec('DELETE FROM snap_seen'); db.close(); // Stand wie vor 0.6.19
+  db = openDb(dir);
+  assert.deepEqual(db.snapHistory('pve', 0).map((x) => [x.name, x.type]), [['autohourly1', 'lxc']]);
+  db.close(); rmSync(dir, { recursive: true, force: true });
 });

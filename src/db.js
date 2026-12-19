@@ -58,6 +58,11 @@ export function openDb(dir) {
   }
   if (!cols.includes('planned_minutes')) db.exec('ALTER TABLE testrun ADD COLUMN planned_minutes INTEGER');
   if (!cols.includes('completes_long')) db.exec('ALTER TABLE testrun ADD COLUMN completes_long INTEGER DEFAULT 0');
+  // Snapshot-Verlauf (ab 0.6.19): beim ersten Start mit den zuletzt gelesenen Snapshots füllen, damit er nicht bis zur nächsten Abfrage leer bleibt
+  if (!db.prepare('SELECT 1 FROM snap_seen LIMIT 1').get()) {
+    db.exec(`INSERT OR IGNORE INTO snap_seen(host_id,vmid,name,type,label,ts,first_seen,gone)
+      SELECT s.host_id, s.vmid, s.name, g.type, s.label, s.ts, s.ts, NULL FROM snap s LEFT JOIN guest g ON g.host_id = s.host_id AND g.vmid = s.vmid`);
+  }
   const q = (sql) => db.prepare(sql);
   const d = (ms) => (ms == null ? null : new Date(ms));
   const ms = (date) => (date == null ? null : date.getTime());
