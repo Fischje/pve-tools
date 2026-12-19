@@ -6,7 +6,7 @@ import { rate, LEVEL_LABEL, LEVEL_ORDER } from './rating.js';
 import { testWindow, nextPlanned, blockedIntervals, dayAllowed, dayKey, DEFAULT_SETTINGS } from './schedule.js';
 import { ratePool } from './zfs.js';
 import { summarize } from './stats.js';
-import { summarizeRun } from './backups.js';
+import { summarizeRun, groupSnapRuns } from './backups.js';
 import { EXPECTED_GATE_VERSION } from './gate-version.js';
 
 const iso = (d) => (d ? new Date(d).toISOString() : null);
@@ -271,8 +271,19 @@ export function backupOverview(engine) {
         summary: sum, parsed: !!tk.parsed, ok: gs.filter((x) => x.result === 'ok').length, failed: gs.filter((x) => x.result === 'failed').length, interrupted: gs.filter((x) => x.result === 'interrupted').length,
         guests: gs.map((x) => ({ vmid: x.vmid, type: x.type, result: x.result, seconds: x.seconds, note: x.note, cause: x.cause ?? null, detail: x.detail ?? null, name: guests.find((g) => g.vmid === x.vmid)?.name ?? null })) };
     });
+    // Snapshot-Verlauf der letzten 30 Tage, zusammengefasst zu Läufen
+    const hist = db.snapHistory(host.id, t - 30 * DAY_MS);
+    const firstSnap = new Map(); for (const r of hist) firstSnap.set(r.vmid, Math.min(r.ts, firstSnap.get(r.vmid) ?? Infinity));
+    const gName = (vmid) => guests.find((g) => g.vmid === vmid)?.name ?? null;
+    const snapRuns = groupSnapRuns(hist).slice(0, 80).map((run) => ({
+      label: run.label, name: run.name, at: iso(run.ts),
+      guests: run.guests.map((g) => ({ vmid: g.vmid, type: g.type, name: gName(g.vmid), gone: iso(g.gone) })),
+      // Gäste mit dem Tag, die in diesem Lauf fehlen (nur bei Läufen von autosnap; Gäste, die erst später dazukamen, zählen nicht)
+      missing: run.label ? guests.filter((g) => g.tagged && !run.guests.some((x) => x.vmid === g.vmid) && !(firstSnap.get(g.vmid) > run.ts))
+        .map((g) => ({ vmid: g.vmid, name: g.name, status: g.status })) : [],
+    }));
     return {
-      id: host.id, label: host.label ?? host.id, reachable: !!hs?.reachable, supported, gate: { version: hs?.gateVersion ?? null, expected: EXPECTED_GATE_VERSION },
+      id: host.id, label: host.label ?? host.id, reachable: !!hs?.reachable, supported, snapRuns, gate: { version: hs?.gateVersion ?? null, expected: EXPECTED_GATE_VERSION },
       autosnap: as ? { ...as, ts: iso(as.ts), pauseToday } : null, snapControl: snapControl(engine, host.id, as, t), snapRunning: (() => { const r = engine.snapRunning?.get(host.id); return r ? { label: r.label, since: iso(r.since), manual: r.manual } : null; })(), guests, tasks, runningJob: tasks.find((x) => x.running) ?? null,
       lastRun: tasks.find((x) => !x.running && x.parsed) ?? null, polledAt: iso(Number(db.getSetting(`backups_poll:${host.id}`) ?? 0) || null),
     };

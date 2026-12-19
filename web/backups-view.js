@@ -355,13 +355,37 @@ function laufTab(b) {
   return [status, settings, guests, actions, out];
 }
 
+const SNAP_LBL = { hourly: 'stündlich', weekly: 'wöchentlich', monthly: 'monatlich', minute: 'minütlich', daily: 'täglich' };
+
+/** Verlauf: welche Gäste bei welchem Snapshot-Lauf gesnapshottet wurden (auch Snapshots, die autosnap inzwischen wieder gelöscht hat). */
+function snapHistory(host) {
+  const runs = host.snapRuns ?? [];
+  const FILTER = [['alle', 'Alle'], ['hourly', 'Stündlich'], ['weekly', 'Wöchentlich'], ['monthly', 'Monatlich'], ['hand', 'Von Hand']];
+  const key = 'bk-snapfilter';
+  const cur = FILTER.some(([k]) => k === ui.tabs[key]) ? ui.tabs[key] : 'alle';
+  const list = runs.filter((r) => cur === 'alle' || (cur === 'hand' ? !r.label : r.label === cur));
+  const seg = h('div', { class: 'seg', role: 'group', 'aria-label': 'Läufe filtern' }, FILTER.map(([k, t]) => h('button', { type: 'button', 'aria-pressed': String(k === cur), onclick: () => { ui.tabs[key] = k; ctx.render(); } }, t)));
+  const guestLine = (g) => h('li', {}, `${g.vmid} ${g.name ?? ''}`, h('span', { class: 'sub' }, ` · ${g.type === 'qemu' ? 'VM' : g.type === 'lxc' ? 'LXC' : '?'}${g.gone ? ` · gelöscht ${fmtDT(g.gone)}` : ' · noch vorhanden'}`));
+  return h('section', { class: 'panel' }, h('h2', {}, `Verlauf auf ${host.label} (30 Tage)`),
+    h('p', { class: 'sub' }, 'Jeder Snapshot-Lauf mit den Gästen, die dabei gesnapshottet wurden, neueste zuerst. Das Tool merkt sich die Snapshots bei jeder Abfrage (etwa stündlich), auch wenn autosnap sie später wieder löscht. Snapshots, die schon vor Version 0.6.19 gelöscht wurden, fehlen hier.'),
+    runs.length ? seg : null,
+    !runs.length ? h('p', { class: 'sub' }, 'Noch keine Snapshots gesehen.')
+      : !list.length ? h('p', { class: 'sub' }, 'Keine Läufe für diese Auswahl.')
+        : list.map((r) => fold(`snaprun-${host.id}-${r.label ?? r.name}-${r.at}`,
+          h('span', {}, `${fmtDT(r.at)} `, h('span', { class: 'pill unknown' }, r.label ? SNAP_LBL[r.label] ?? r.label : `von Hand: ${r.name}`)),
+          `${r.guests.length} ${r.guests.length === 1 ? 'Gast' : 'Gäste'}: ${r.guests.map((g) => g.vmid).join(', ')}${r.missing.length ? ` · ${r.missing.length} nicht dabei` : ''}`,
+          () => [h('ul', { class: 'plain' }, r.guests.map(guestLine)),
+            r.missing.length ? h('div', { class: 'sub' }, `Nicht dabei, obwohl sie den Tag „${host.autosnap?.tag ?? 'autosnap'}“ haben: ${r.missing.map((g) => `${g.vmid} ${g.name}${g.status === 'running' ? '' : ' (zurzeit aus)'}`).join(', ')}.${host.autosnap?.onlyRunning ? ' Gestoppte Gäste werden bewusst übersprungen.' : ''}`) : null],
+          { level: r.missing.length ? 'watch' : '' })));
+}
+
 function snapshotsTab(b, data) {
   const hosts = b.hosts.filter((x) => x.supported && x.autosnap?.known);
   if (!hosts.length) return h('p', { class: 'empty' }, 'Auf keinem Host wurde proxmox-autosnap gefunden.');
   return hostSwitch('bk-host', hosts.map((x) => ({ id: x.id, label: x.label, level: x.supported ? (x.autosnap?.enabled ? 'ok' : 'watch') : 'unknown' })), (id) => {
     const host = b.hosts.find((x) => x.id === id);
     if (!host.supported) return unsupported(host, data);
-    return [h('section', { class: 'panel' }, h('h2', {}, `Zustand auf ${host.label}`), autosnapBox(host), snapControlBox(host, data)), planCard(host, data),
+    return [h('section', { class: 'panel' }, h('h2', {}, `Zustand auf ${host.label}`), autosnapBox(host), snapControlBox(host, data)), planCard(host, data), snapHistory(host),
       host.autosnap?.log?.length ? fold(`snaplog-${host.id}`, 'Letzte Meldungen von autosnap', `${host.autosnap.log.length} ${host.autosnap.log.length === 1 ? 'Zeile' : 'Zeilen'}`, () => h('pre', { class: 'log' }, host.autosnap.log.join('\n'))) : null];
   });
 }

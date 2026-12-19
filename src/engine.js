@@ -146,7 +146,7 @@ export class Engine {
     const step = async (name, fn) => { try { return await fn(); } catch (e) { this.log(`[${hostId}] ${name}: ${e.message}`); return null; } };
     const guests = await step('Gäste', () => client.guests());
     if (guests) this.db.replaceGuests(hostId, guests, now);
-    if (guests?.length) { const sn = await step('Snapshots', () => client.snapshots()); if (sn) this.db.replaceSnaps(hostId, sn); }
+    if (guests?.length) { const sn = await step('Snapshots', () => client.snapshots()); if (sn) this.db.replaceSnaps(hostId, sn, now); }
     const as = await step('Snapshot-Skripte', () => client.autosnap());
     if (as) this.db.setAutosnap(hostId, as, now);
     const tasks = await step('Backup-Aufgaben', () => client.backupTasks());

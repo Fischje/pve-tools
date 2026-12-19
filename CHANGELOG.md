@@ -3,6 +3,11 @@
 Neueste Version oben. Die Oberfläche liest die Versionsnummer und die letzten Einträge aus dieser Datei.
 Bei jeder Auslieferung die dritte Stelle hochzählen und hier einen Eintrag ergänzen (siehe `CLAUDE.md`).
 
+## 0.6.19 – 2026-12-19
+- Backups & Snapshots, Reiter „Snapshots“: Neuer Abschnitt „Verlauf“. Er zeigt für die letzten 30 Tage jeden Snapshot-Lauf (stündlich, wöchentlich, monatlich oder von Hand) mit den CTs und VMs, die dabei gesnapshottet wurden. Mit einem Klick auf den Lauf siehst du die Gäste einzeln und ob der Snapshot noch vorhanden ist oder wann er gelöscht wurde.
+- Das Tool merkt sich dafür jeden Snapshot, den es sieht, auch wenn autosnap ihn später wieder löscht. Der Verlauf füllt sich also ab diesem Update nach und nach.
+- Fehlt bei einem Lauf ein Gast mit dem Tag „autosnap“, steht das beim Lauf („nicht dabei“). Oben lässt sich nach der Art des Laufs filtern.
+
 ## 0.6.18 – 2026-12-13
 - PBS ein- und ausschalten: Nach „PBS einschalten“ oder „PBS herunterfahren“ schaut das Tool jetzt alle 15 Sekunden nach, bis der PBS wirklich an bzw. aus ist (beim Einschalten bis zu 8 Minuten, beim Herunterfahren bis zu 3 Minuten). Die Seite zeigt den neuen Zustand dann von selbst, „Jetzt abfragen“ ist nicht mehr nötig. Das gilt auch für das automatische Einschalten am Backup-Tag und das Herunterfahren nach dem Backup-Lauf.
 - Während des Wartens steht beim Host „fährt hoch …“ bzw. „fährt herunter …“, und die Seite lädt alle 5 statt alle 20 Sekunden neu.

@@ -133,3 +133,21 @@ export function parseAutosnap(text) {
     log: log.split('\n').map((x) => x.trim()).filter((x) => x && !x.startsWith('-- ')).slice(-40),
   };
 }
+
+/**
+ * Verlauf der Snapshots -> Läufe: Snapshots mit derselben Bezeichnung (stündlich, wöchentlich …), die innerhalb von 15 Minuten
+ * entstanden sind, gehören zu einem Lauf. Snapshots ohne Bezeichnung (von Hand angelegt) werden nach Namen zusammengefasst.
+ * @param {{vmid:number, name:string, type?:string, label:string|null, ts:number, gone:number|null}[]} rows neueste zuerst
+ * @returns {{label:string|null, name:string|null, ts:number, guests:{vmid:number, type:string|null, name:string, gone:number|null}[]}[]}
+ */
+export function groupSnapRuns(rows) {
+  const runs = [], open = new Map();
+  for (const r of [...rows].filter((x) => x.ts != null).sort((a, b) => b.ts - a.ts)) {
+    const key = r.label ?? `name:${r.name}`;
+    let run = open.get(key);
+    if (!run || run.ts - r.ts > 15 * 60000) { run = { label: r.label ?? null, name: r.label ? null : r.name, ts: r.ts, guests: [] }; runs.push(run); open.set(key, run); }
+    if (!run.guests.some((g) => g.vmid === r.vmid)) run.guests.push({ vmid: r.vmid, type: r.type ?? null, name: r.name, gone: r.gone ?? null });
+  }
+  for (const run of runs) run.guests.sort((a, b) => a.vmid - b.vmid);
+  return runs;
+}

@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { parseGuests, parseSnapshots, parseTasks, parseVzdumpLog, parseAutosnap, describeCron, summarizeRun, failureCause } from '../src/backups.js';
+import { parseGuests, parseSnapshots, parseTasks, parseVzdumpLog, parseAutosnap, describeCron, summarizeRun, failureCause, groupSnapRuns } from '../src/backups.js';
+import { openDb } from '../src/db.js';
 
 test('Gäste: LXC und VMs mit Tags, Status und Vorlagen', () => {
   const g = parseGuests('lxc\t[{"vmid":109,"name":"nginx","status":"running","tags":"autosnap;community-script;proxy"},{"vmid":141,"name":"media","status":"stopped","tags":""}]\nqemu\t[{"vmid":100,"name":"vm","status":"running","template":1}]\nmuell\t[]\nlxc\tkaputt');
@@ -136,4 +137,28 @@ test('autosnap: verwalteter Wrapper v2 liest Aufbewahrung, Pausentag und Auswahl
   const old = parseAutosnap('schalter: an\n== wrapper\nPAUSE_DAY=1\ncase "$L" in\n    hourly)  KEEP=8 ;;\n== cron\n== log\n');
   assert.equal(old.managed, false);
   assert.equal(old.keep.hourly, 8);
+});
+
+test('Snapshot-Verlauf: Snapshots eines Laufs werden zusammengefasst, von Hand angelegte nach Namen', () => {
+  const T = Date.UTC(2026, 11, 19, 10, 5), M = 60000;
+  const runs = groupSnapRuns([
+    { vmid: 112, type: 'lxc', name: 'autohourly1', label: 'hourly', ts: T, gone: null },
+    { vmid: 109, type: 'lxc', name: 'autohourly1', label: 'hourly', ts: T + 2 * M, gone: null },
+    { vmid: 112, type: 'lxc', name: 'autohourly0', label: 'hourly', ts: T - 60 * M, gone: T },
+    { vmid: 200, type: 'qemu', name: 'vor-update', label: null, ts: T - 30 * M, gone: null },
+    { vmid: 112, type: 'lxc', name: 'autoweekly', label: 'weekly', ts: T - 1 * M, gone: null },
+  ]);
+  assert.deepEqual(runs.map((r) => [r.label, r.guests.map((g) => g.vmid)]), [['hourly', [109, 112]], ['weekly', [112]], [null, [200]], ['hourly', [112]]]);
+  assert.equal(runs[2].name, 'vor-update');
+  assert.equal(runs[3].guests[0].gone, T);
+});
+
+test('Snapshot-Verlauf: gelöschte Snapshots bleiben in der Datenbank, mit Zeitpunkt des Löschens', () => {
+  const db = openDb(null), T = Date.UTC(2026, 11, 19, 10, 5);
+  const a = { type: 'lxc', vmid: 112, name: 'autohourly0', label: 'hourly', ts: T - 3600e3 }, b = { ...a, name: 'autohourly1', ts: T };
+  db.replaceSnaps('pve', [a], new Date(T - 3000e3));
+  db.replaceSnaps('pve', [b], new Date(T + 60e3));
+  assert.deepEqual(db.snapsOf('pve').map((x) => x.name), ['autohourly1']);
+  const h = db.snapHistory('pve', 0);
+  assert.deepEqual(h.map((x) => [x.name, x.type, x.gone]), [['autohourly1', 'lxc', null], ['autohourly0', 'lxc', T + 60e3]]);
 });

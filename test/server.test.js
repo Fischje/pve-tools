@@ -315,6 +315,14 @@ test('Backups und Snapshots: Gäste, Snapshot-Stand, Backup-Läufe und Zustand d
   assert.equal(router.guests.find((g) => g.vmid === 109).backup.result, 'ok', 'Router sichert alle Gäste, der pve schließt 109 aus');
   assert.equal(pve.guests.find((g) => g.vmid === 109).backup, null, 'ausgeschlossen: kein Backup bekannt, kein Alarm');
   assert.ok(b.lastRun && b.kpi.guests === 24);
+  // Snapshot-Verlauf: Läufe mit den gesnapshotteten Gästen
+  const hourly = pve.snapRuns.find((r) => r.label === 'hourly');
+  assert.ok(hourly.guests.some((g) => g.vmid === 112 && g.name && g.type === 'lxc' && g.gone === null));
+  assert.deepEqual(hourly.missing, [], 'alle Gäste mit Tag sind beim stündlichen Lauf dabei');
+  const weekly = pve.snapRuns.find((r) => r.label === 'weekly');
+  assert.ok(weekly.guests.some((g) => g.vmid === 112) && !weekly.guests.some((g) => g.vmid === 119));
+  // 119 kennt das Tool erst seit den stündlichen Snapshots (nach dem wöchentlichen Lauf): kein „nicht dabei“ ohne Belege
+  assert.deepEqual(weekly.missing, []);
   close();
 });
 

@@ -23,6 +23,9 @@ CREATE TABLE IF NOT EXISTS approval (host_id TEXT PRIMARY KEY, skip_date TEXT, s
 CREATE TABLE IF NOT EXISTS alert_state (key TEXT PRIMARY KEY, level TEXT, alerted TEXT, updated INTEGER);
 CREATE TABLE IF NOT EXISTS guest (host_id TEXT NOT NULL, vmid INTEGER NOT NULL, type TEXT, name TEXT, status TEXT, tags TEXT, template INTEGER DEFAULT 0, seen INTEGER, PRIMARY KEY (host_id, vmid));
 CREATE TABLE IF NOT EXISTS snap (host_id TEXT NOT NULL, vmid INTEGER NOT NULL, name TEXT NOT NULL, label TEXT, ts INTEGER, description TEXT, PRIMARY KEY (host_id, vmid, name));
+-- Verlauf: jeder Snapshot, den das Tool je gesehen hat (auch nachdem autosnap ihn wieder gelöscht hat)
+CREATE TABLE IF NOT EXISTS snap_seen (host_id TEXT NOT NULL, vmid INTEGER NOT NULL, name TEXT NOT NULL, type TEXT, label TEXT, ts INTEGER, first_seen INTEGER, gone INTEGER, PRIMARY KEY (host_id, vmid, name));
+CREATE INDEX IF NOT EXISTS snap_seen_host_ts ON snap_seen (host_id, ts);
 CREATE TABLE IF NOT EXISTS backup_task (upid TEXT PRIMARY KEY, host_id TEXT NOT NULL, start INTEGER, end INTEGER, status TEXT, user TEXT, job TEXT, parsed INTEGER DEFAULT 0);
 CREATE TABLE IF NOT EXISTS backup_guest (upid TEXT NOT NULL, vmid INTEGER NOT NULL, type TEXT, result TEXT, seconds INTEGER, note TEXT, PRIMARY KEY (upid, vmid));
 CREATE TABLE IF NOT EXISTS autosnap_state (host_id TEXT PRIMARY KEY, json TEXT, ts INTEGER);
@@ -111,7 +114,7 @@ export function openDb(dir) {
     history: (serial, sinceMs) => q('SELECT ts,hours,temp,wear_used,reallocated,crc,media_errors,level FROM sample WHERE serial=? AND ts>=? ORDER BY ts').all(serial, sinceMs),
     addPower: (meter, ts, watts, total) => q('INSERT INTO power_sample(meter,ts,watts,total) VALUES(?,?,?,?)').run(meter, ms(ts), watts, total ?? null),
     powerSince: (meter, sinceMs) => q('SELECT ts,watts,total FROM power_sample WHERE meter=? AND ts>=? ORDER BY ts').all(meter, sinceMs),
-    prune(now) { q('DELETE FROM sample WHERE ts<?').run(ms(now) - 800 * 864e5); q('DELETE FROM power_sample WHERE ts<?').run(ms(now) - 800 * 864e5); q('DELETE FROM event WHERE ts<?').run(ms(now) - 365 * 864e5); },
+    prune(now) { q('DELETE FROM sample WHERE ts<?').run(ms(now) - 800 * 864e5); q('DELETE FROM power_sample WHERE ts<?').run(ms(now) - 800 * 864e5); q('DELETE FROM event WHERE ts<?').run(ms(now) - 365 * 864e5); q('DELETE FROM snap_seen WHERE gone IS NOT NULL AND gone<?').run(ms(now) - 400 * 864e5); },
 
     addRun: (r) => Number(q('INSERT INTO testrun(serial,host_id,kind,started,ended,lba_from,lba_to,hours_at_start,origin,planned_minutes,result,note,completes_long) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)')
       .run(r.serial, r.hostId, r.kind, ms(r.started), ms(r.ended), r.from ?? null, r.to ?? null, r.hoursAtStart ?? null, r.origin ?? 'plan', r.plannedMinutes ?? null, r.result ?? 'running', r.note ?? null, r.completesLong ? 1 : 0).lastInsertRowid),
@@ -148,15 +151,23 @@ export function openDb(dir) {
       } catch (e) { db.exec('ROLLBACK'); throw e; }
     },
     guestsOf: (hostId) => q('SELECT vmid,type,name,status,tags,template,seen FROM guest WHERE host_id=? ORDER BY vmid').all(hostId).map((g) => ({ ...g, tags: g.tags ? g.tags.split(';') : [], template: !!g.template })),
-    replaceSnaps(hostId, snaps) {
+    replaceSnaps(hostId, snaps, now = new Date()) {
       db.exec('BEGIN');
       try {
         q('DELETE FROM snap WHERE host_id=?').run(hostId);
         const ins = q('INSERT OR REPLACE INTO snap(host_id,vmid,name,label,ts,description) VALUES(?,?,?,?,?,?)');
         for (const x of snaps) ins.run(hostId, x.vmid, x.name, x.label, x.ts, x.description ?? '');
+        // Verlauf: neue Snapshots merken, verschwundene als gelöscht markieren (wieder aufgetauchte zurücksetzen)
+        const seen = q(`INSERT INTO snap_seen(host_id,vmid,name,type,label,ts,first_seen,gone) VALUES(?,?,?,?,?,?,?,NULL)
+          ON CONFLICT(host_id,vmid,name) DO UPDATE SET gone=NULL, ts=COALESCE(excluded.ts, snap_seen.ts)`);
+        for (const x of snaps) seen.run(hostId, x.vmid, x.name, x.type ?? null, x.label, x.ts, ms(now));
+        q(`UPDATE snap_seen SET gone=? WHERE host_id=? AND gone IS NULL AND NOT EXISTS
+          (SELECT 1 FROM snap s WHERE s.host_id=snap_seen.host_id AND s.vmid=snap_seen.vmid AND s.name=snap_seen.name)`).run(ms(now), hostId);
         db.exec('COMMIT');
       } catch (e) { db.exec('ROLLBACK'); throw e; }
     },
+    /** Verlauf der Snapshots seit einem Zeitpunkt (Zeitpunkt des Snapshots, ersatzweise wann das Tool ihn zuerst sah). */
+    snapHistory: (hostId, sinceMs) => q(`SELECT vmid,name,type,label,COALESCE(ts,first_seen) AS ts,gone FROM snap_seen WHERE host_id=? AND COALESCE(ts,first_seen)>=? ORDER BY COALESCE(ts,first_seen) DESC`).all(hostId, sinceMs),
     snapsOf: (hostId) => q('SELECT vmid,name,label,ts,description FROM snap WHERE host_id=? ORDER BY ts DESC').all(hostId),
     upsertTask: (hostId, t) => q(`INSERT INTO backup_task(upid,host_id,start,end,status,user) VALUES(?,?,?,?,?,?)
       ON CONFLICT(upid) DO UPDATE SET start=excluded.start,end=excluded.end,status=excluded.status,user=excluded.user`).run(t.upid, hostId, t.start, t.end, t.status, t.user),
