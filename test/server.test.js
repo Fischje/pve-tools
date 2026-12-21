@@ -490,3 +490,38 @@ test('Strommessung per API: speichern, Übersicht mit Werten und Vorher/Nachher,
   assert.equal((await call('POST', '/api/power', { action: 'quatsch' })).status, 400);
   await close();
 });
+
+test('Verwaiste Snapshots: anzeigen, löschen, Fehler und fehlendes Recht', async () => {
+  const { call, engine, db, close } = await boot();
+  const pve = async () => (await call('GET', '/api/backups')).json.hosts.find((h) => h.id === 'pve').orphans;
+  const post = (host, body) => call('POST', `/api/hosts/${host}/snapshots`, body);
+  let o = await pve();
+  assert.deepEqual([o.supported, o.right, o.volumes.map((v) => v.vmid)], [true, true, [115, 131]]);
+  assert.deepEqual(o.volumes[0].elsewhere, [{ host: 'router', name: 'test' }], 'Nummer gibt es noch auf dem router');
+  assert.deepEqual(o.volumes[1].elsewhere, []);
+  const ds = 'rpool/data/subvol-131-disk-0';
+  for (const items of [undefined, [], [{ dataset: ds, snaps: [] }], [{ dataset: ds, snaps: ['nie-gesehen'] }], [{ dataset: 'rpool/data/subvol-109-disk-0', snaps: ['vor-update'] }]]) {
+    assert.equal((await post('pve', { action: 'orphans-delete', items })).status, 400, JSON.stringify(items));
+  }
+  const r = await post('pve', { action: 'orphans-delete', items: [{ dataset: ds, snaps: ['vor-update'] }] });
+  assert.deepEqual([r.status, r.json.deleted], [200, 1]);
+  o = await pve();
+  assert.equal(o.volumes[1].snaps.length, 3);
+  assert.ok(!o.volumes[1].snaps.some((s) => s.name === 'vor-update'));
+
+  // Eine Platte klappt nicht: die andere wird trotzdem gelöscht, und der Fehler wird genannt
+  const st = engine.client('pve').t.w.state.get('pve');
+  st.orphanHold = 'fast/vm/subvol-115-disk-0';
+  const part = await post('pve', { action: 'orphans-delete', items: o.volumes.map((v) => ({ dataset: v.dataset, snaps: v.snaps.map((s) => s.name) })) });
+  assert.equal(part.status, 400); assert.match(part.json.error, /^3 gelöscht, nicht gelöscht: fast\/vm\/subvol-115-disk-0: .*busy/);
+  assert.deepEqual((await pve()).volumes.map((v) => v.vmid), [115]);
+
+  // Schlägt die Suche fehl, steht der Fehler da und nicht „keine gefunden“
+  st.orphanError = 'gate: /etc/pve ist nicht eingehängt';
+  assert.equal((await post('pve', { action: 'orphans-scan' })).status, 400);
+  assert.match((await pve()).error, /nicht eingehängt/);
+
+  db.setSetting('rights:pve', JSON.stringify(['snapshots']));
+  assert.match((await post('pve', { action: 'orphans-delete', items: [{ dataset: ds, snaps: ['x'] }] })).json.error, /nicht freigegeben/);
+  close();
+});

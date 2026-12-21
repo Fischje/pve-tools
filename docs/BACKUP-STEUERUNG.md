@@ -44,7 +44,12 @@ Vermutung aus den Cron-Zeiten, die Ansicht klärt sie. Fehlt dort der wöchentli
 
 Entscheidung: Das Tool löst die Snapshots aus, der Cron auf den Hosts entfällt. `proxmox-autosnap` bleibt die Werkzeugbasis: Das Tool startet nur den vorhandenen
 `autosnap-run` mit der Bezeichnung (`hourly`, `weekly`, `monthly`). Anlegen, Auswahl der Gäste, Aufbewahrung und Löschen alter Snapshots regelt weiter dieses Skript.
-Das Tool bekommt kein Löschrecht.
+Snapshots vorhandener Gäste darf das Tool nicht löschen.
+
+- **Verwaiste Snapshots (seit 0.6.21):** Ausnahme mit eigenem Recht `snapshots-loeschen` (Prüfskript Version 15). `verwaiste-snapshots` listet Snapshots auf Gast-Platten in den
+  ZFS-Speichern aus `storage.cfg`, deren Nummer in keiner Gast-Konfiguration (alle Knoten) vorkommt und die auch kein anderer Gast eingebunden hat. `verwaist-loeschen` prüft
+  dasselbe vor jedem Löschen noch einmal und kann nur Snapshots löschen, keine Platten. Ist `/etc/pve` nicht eingehängt oder keine Konfiguration da, bricht das Skript ab.
+  Nicht erfasst: LVM-Thin und Snapshots vorhandener Gäste, die in deren Konfiguration fehlen.
 
 - **Recht „snapshots“:** Schreibende Befehle brauchen eine eigene Freigabe auf dem Host (Prüfskript Version 6, Datei `/etc/diskmon/rechte`). Sie wird mit dem root-Passwort
   im Reiter „Hosts einrichten“ erteilt (Haken „Snapshots auslösen erlauben“, auch bei „Skript aktualisieren“). Ohne Freigabe lehnt das Prüfskript sie ab.

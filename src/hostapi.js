@@ -4,7 +4,7 @@ import { parseZpoolStatus, parseZpoolList } from './zfs.js';
 import { parseKernelLog } from './kernel.js';
 import { parseNetinfo } from './wol.js';
 import { parseEnergy } from './energy.js';
-import { parseGuests, parseSnapshots, parseTasks, parseVzdumpLog, parseAutosnap } from './backups.js';
+import { parseGuests, parseSnapshots, parseTasks, parseVzdumpLog, parseAutosnap, parseOrphans } from './backups.js';
 
 export class HostClient {
   constructor(transport) { this.t = transport; }
@@ -68,6 +68,10 @@ export class HostClient {
   async backupTasks() { const r = await this.t.run('tasks', 60000); if (r.code !== 0) throw new Error(r.stderr.trim() || 'Aufgaben nicht lesbar'); return parseTasks(r.stdout); }
   async backupTaskLog(upid) { const r = await this.t.run(`tasklog ${upid}`, 120000); if (r.code !== 0) throw new Error(r.stderr.trim() || 'Protokoll nicht lesbar'); return parseVzdumpLog(r.stdout); }
   async autosnap() { const r = await this.t.run('autosnap', 30000); if (r.code !== 0) throw new Error(r.stderr.trim() || 'Snapshot-Zustand nicht lesbar'); return parseAutosnap(r.stdout); }
+  /** Snapshots von Platten, deren Gast es nicht mehr gibt (Prüfskript ab Version 15). */
+  async orphans() { const r = await this.t.run('verwaiste-snapshots', 120000); if (r.code !== 0) throw new Error(r.stderr.trim() || 'Verwaiste Snapshots nicht lesbar'); return parseOrphans(r.stdout); }
+  /** Höchstens 50 Snapshots einer Platte löschen. Ob sie wirklich verwaist ist, prüft das Prüfskript selbst noch einmal. */
+  async deleteOrphans(dataset, names) { const r = await this.t.run(`verwaist-loeschen ${dataset}@${names.join(',')}`, 10 * 60000); if (r.code !== 0) throw new Error(r.stderr.trim() || 'Löschen fehlgeschlagen'); }
 
   /** Freigegebene Rechtegruppen dieses Hosts (Prüfskript ab Version 6). */
   async rights() { const r = await this.t.run('rechte', 15000); return r.code === 0 ? r.stdout.split('\n').map((x) => x.trim()).filter(Boolean) : []; }

@@ -282,8 +282,15 @@ export function backupOverview(engine) {
       missing: run.label ? guests.filter((g) => g.tagged && !run.guests.some((x) => x.vmid === g.vmid) && !(firstSnap.get(g.vmid) > run.ts))
         .map((g) => ({ vmid: g.vmid, name: g.name, status: g.status })) : [],
     }));
+    // Verwaiste Snapshots. Gibt es die Nummer auf einem anderen Host, kann die Platte eine Kopie von dort sein: Hinweis in der Oberfläche.
+    const orph = engine.orphansOf(host.id);
+    const orphans = {
+      supported: (hs?.gateVersion ?? 1) >= 15, right: engine.hostRights(host.id).includes('snapshots-loeschen'), ts: iso(orph?.ts ?? null), error: orph?.error ?? null,
+      volumes: (orph?.volumes ?? []).map((v) => ({ ...v, snaps: v.snaps.map((s) => ({ ...s, ts: iso(s.ts) })), lastOkBackup: iso(lastOk.get(v.vmid) ?? null),
+        elsewhere: engine.hosts.filter((o) => o.id !== host.id).flatMap((o) => db.guestsOf(o.id).filter((g) => g.vmid === v.vmid).map((g) => ({ host: o.label ?? o.id, name: g.name }))) })),
+    };
     return {
-      id: host.id, label: host.label ?? host.id, reachable: !!hs?.reachable, supported, snapRuns, gate: { version: hs?.gateVersion ?? null, expected: EXPECTED_GATE_VERSION },
+      id: host.id, label: host.label ?? host.id, reachable: !!hs?.reachable, supported, snapRuns, orphans, gate: { version: hs?.gateVersion ?? null, expected: EXPECTED_GATE_VERSION },
       autosnap: as ? { ...as, ts: iso(as.ts), pauseToday } : null, snapControl: snapControl(engine, host.id, as, t), snapRunning: (() => { const r = engine.snapRunning?.get(host.id); return r ? { label: r.label, since: iso(r.since), manual: r.manual } : null; })(), guests, tasks, runningJob: tasks.find((x) => x.running) ?? null,
       lastRun: tasks.find((x) => !x.running && x.parsed) ?? null, polledAt: iso(Number(db.getSetting(`backups_poll:${host.id}`) ?? 0) || null),
     };

@@ -4,7 +4,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, chmodSync, existsSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, chmodSync, existsSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { HostClient } from '../src/hostapi.js';
@@ -103,4 +103,53 @@ test('ZFS-Scrub über das echte Prüfskript: starten, abbrechen, unbekannter Poo
   assert.ok(log().includes('zpool scrub -s rpool'));
   await assert.rejects(() => client.scrub('gibtsnicht', 'start'), /unbekannter Pool/);
   await assert.rejects(() => client.scrub('tank', 'pause'), /unbekannte Aktion/);
+});
+
+// ---- Verwaiste Snapshots ----
+const conf = (node, art, id, text) => { const d = path.join(P('pve'), 'nodes', node, art); mkdirSync(d, { recursive: true }); writeFileSync(path.join(d, `${id}.conf`), text); };
+conf('pve', 'lxc', 109, 'arch: amd64\nrootfs: local-zfs:subvol-109-disk-0,size=8G\nmp0: local-zfs:subvol-140-disk-1,mp=/daten\n');
+conf('pve2', 'qemu-server', 120, 'scsi0: local-zfs:vm-120-disk-0,size=32G\n'); // anderer Knoten im Cluster, hier nur repliziert
+writeFileSync(path.join(P('pve'), 'storage.cfg'), 'dir: local\n\tpath /var/lib/vz\n\nzfspool: local-zfs\n\tpool rpool/data\n\tcontent images,rootdir\n\nzfspool: fremd\n\tpool gibtsnicht/data\n');
+writeFileSync(P('zfs-snaps'), [
+  'rpool/data/subvol-109-disk-0@autohourly1', 'rpool/data/vm-120-disk-0@__replicate_120', 'rpool/data/subvol-140-disk-1@autohourly1',
+  'rpool/data/subvol-131-disk-0@autohourly1', 'rpool/data/subvol-131-disk-0@autoweekly1', 'rpool/data/base-130-disk-0@__base__',
+  'rpool/data/kopie/subvol-131-disk-0@fremd', 'rpool/data/notizen@alt', 'tank/subvol-131-disk-9@fremd',
+].join('\n') + '\n');
+fake('mountpoint', `[[ ! -e "${P('kein-pve')}" ]]`);
+fake('zfs', `S="${P('zfs-snaps')}"; ziel="\${!#}"
+if [[ "$1" == destroy ]]; then echo "zfs $*" >> "${P('aufrufe.log')}"; exit 0; fi
+[[ "$ziel" == gibtsnicht* ]] && exit 1
+if [[ "$*" == *"-t filesystem,volume"* ]]; then cut -d@ -f1 "$S" | grep "^$ziel/" | sort -u | while read -r n; do printf '%s\\t2000\\t5000\\n' "$n"; done
+elif [[ "$*" == *"-t snapshot"*"creation"* ]]; then grep "^$ziel/" "$S" | while read -r n; do printf '%s\\t1793000000\\t1000\\n' "$n"; done
+elif [[ "$*" == *"-t snapshot"* ]]; then grep -xF -- "$ziel" "$S"
+else echo "$ziel"; fi`);
+writeFileSync(P('gate.sh'), gate.replaceAll('/etc/pve', P('pve')));
+
+test('Verwaiste Snapshots über das echte Prüfskript: nur Platten ohne Gast in den Proxmox-Speichern', async () => {
+  const vols = await client.orphans();
+  // nicht dabei: vorhandener Gast, Gast auf anderem Knoten, von 109 eingebundene Platte 140, __base__, tiefer liegende Kopie, andere Datasets, andere Pools
+  assert.deepEqual(vols.map((v) => v.dataset), ['rpool/data/subvol-131-disk-0']);
+  assert.equal(vols[0].vmid, 131); assert.equal(vols[0].freed, 2000);
+  assert.deepEqual(vols[0].snaps.map((s) => [s.name, s.label, s.ts]), [['autohourly1', 'hourly', 1793000000000], ['autoweekly1', 'weekly', 1793000000000]]);
+});
+
+test('Verwaiste Snapshots löschen über das echte Prüfskript: nur mit Recht, nur wirklich verwaiste', async () => {
+  const ds = 'rpool/data/subvol-131-disk-0', destroyed = () => log().filter((x) => x.startsWith('zfs destroy'));
+  await assert.rejects(() => client.deleteOrphans(ds, ['autohourly1']), /Recht 'snapshots-loeschen'/);
+  writeFileSync(P('rechte'), 'snapshots\nsnapshots-loeschen\n');
+  for (const d of ['rpool/data/subvol-109-disk-0', 'rpool/data/vm-120-disk-0', 'rpool/data/subvol-140-disk-1', 'rpool/data/notizen', 'rpool/data/kopie/subvol-131-disk-0', 'tank/subvol-131-disk-9']) {
+    await assert.rejects(() => client.deleteOrphans(d, ['autohourly1']), /nicht verwaist/, d);
+  }
+  await assert.rejects(() => client.deleteOrphans('rpool/data/base-130-disk-0', ['__base__']), /__base__/);
+  await assert.rejects(() => client.deleteOrphans(ds, ['autohourly1', 'gibtsnicht']), /gibt es nicht/);
+  await assert.rejects(() => client.deleteOrphans(ds, ['autohourly1%autoweekly1']), /unerlaubte Zeichen/);
+  await assert.rejects(() => client.deleteOrphans(ds, []), /Argumente/);
+  // Ohne eingehängtes /etc/pve sähen alle Gäste gelöscht aus: dann weder suchen noch löschen.
+  writeFileSync(P('kein-pve'), '');
+  await assert.rejects(() => client.orphans(), /nicht eingehängt/);
+  await assert.rejects(() => client.deleteOrphans(ds, ['autohourly1']), /nicht eingehängt/);
+  rmSync(P('kein-pve'));
+  assert.deepEqual(destroyed(), []);
+  await client.deleteOrphans(ds, ['autohourly1', 'autoweekly1']);
+  assert.deepEqual(destroyed(), [`zfs destroy ${ds}@autohourly1,autoweekly1`]);
 });

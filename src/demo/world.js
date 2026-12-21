@@ -2,7 +2,7 @@
 import { demoEnergyText } from './energy.js';
 import * as fx from './fixtures.js';
 import { EXPECTED_GATE_VERSION } from '../gate-version.js';
-import { demoGuests, demoSnapshots, demoBackups, demoAutosnapText } from './backups.js';
+import { demoGuests, demoSnapshots, demoOrphans, demoBackups, demoAutosnapText } from './backups.js';
 
 const clone = (o) => JSON.parse(JSON.stringify(o));
 function as(json, device, serial, model, capBytes) {
@@ -86,7 +86,7 @@ export class DemoWorld {
     this.state = new Map(def.hosts.map((h) => [h.id, { up: true, bootAt: clock().getTime() - h.uptime * 1000, disks: new Map(def.disks[h.id].map((j) => [j.device.name, { json: j, running: null }])), scrubbing: Object.assign(new Set(), { canceled: new Set() }) }]));
   }
   /** Freigegebene Rechtegruppen je Host (Demo). */
-  rightsOf(id) { return this.rights?.get(id) ?? { pve: ['snapshots', 'backup-starten'], router: ['backup-starten', 'energie'], pbs: ['herunterfahren'] }[id] ?? []; }
+  rightsOf(id) { return this.rights?.get(id) ?? { pve: ['snapshots', 'snapshots-loeschen', 'backup-starten'], router: ['backup-starten', 'energie'], pbs: ['herunterfahren'] }[id] ?? []; }
   /** Von der Demo „gestarteter“ vzdump-Task, solange er läuft oder gerade fertig wurde. */
   vzdumpTask(id) {
     const v = this.state.get(id).vz; if (!v) return null;
@@ -186,6 +186,19 @@ export class DemoTransport {
       }
       case 'guests': { if (this.id === 'pbs') return ok(''); const g = demoGuests(this.id); return ok(`lxc\t${JSON.stringify(g)}\nqemu\t[]\n`); }
       case 'snapshots': { if (this.id === 'pbs') return ok(''); return ok(demoSnapshots(this.id, w.clock()).map((r) => `${r.type}\t${r.vmid}\t${JSON.stringify(r.list)}`).join('\n') + '\n'); }
+      case 'verwaiste-snapshots': {
+        if (st.orphanError) return { code: 64, stdout: '', stderr: st.orphanError };
+        const vols = (st.orphans ??= demoOrphans(this.id, w.clock()));
+        return ok(vols.flatMap((v) => [['platte', v.dataset, v.vmid, v.snaps.reduce((n, s) => n + s.used, 0), v.referenced], ...v.snaps.map((s) => ['snap', `${v.dataset}@${s.name}`, s.ts, s.used])]).map((r) => r.join('\t')).join('\n') + '\n');
+      }
+      case 'verwaist-loeschen': {
+        if (!w.rightsOf(this.id).includes('snapshots-loeschen')) return { code: 64, stdout: '', stderr: "gate: Recht 'snapshots-loeschen' ist für diesen Host nicht freigegeben" };
+        const [ds, list] = a[1].split('@'), vol = (st.orphans ??= demoOrphans(this.id, w.clock())).find((v) => v.dataset === ds);
+        if (!vol) return { code: 64, stdout: '', stderr: `gate: nicht verwaist: ${ds} gehört zu einem vorhandenen Gast oder ist keine Gast-Platte` };
+        if (st.orphanHold === ds) return { code: 1, stdout: '', stderr: `cannot destroy snapshot ${a[1]}: dataset is busy` };
+        (st.snapCalls ??= []).push(command);
+        vol.snaps = vol.snaps.filter((s) => !list.split(',').includes(s.name)); return ok('');
+      }
       case 'tasks': { if (this.id === 'pbs') return ok(''); return ok(JSON.stringify([...(w.vzdumpTask(this.id) ? [w.vzdumpTask(this.id)] : []), ...demoBackups(this.id, w.clock()).tasks])); }
       case 'tasklog': { const log = w.vzdumpLog(this.id, a[1]) ?? demoBackups(this.id, w.clock()).logs[a[1]]; return log ? ok(JSON.stringify(log)) : { code: 64, stdout: '', stderr: 'gate: unbekannte Aufgabe' }; }
       case 'autosnap': { if (this.id === 'pbs') return ok(''); return ok(demoAutosnapText(this.id, w.clock(), { cronOff: !!st.cronOff, off: !!st.snapOff, conf: this.id === 'pve' ? (st.conf ??= { KEEP_HOURLY: 8, KEEP_WEEKLY: 1, KEEP_MONTHLY: 1, PAUSE_DAY: 1, MONTHLY_DAY: 1, TAG: 'autosnap', ONLY_RUNNING: 1 }) : null })); }

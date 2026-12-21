@@ -1,6 +1,6 @@
 // Backups und Snapshots: Zustand von proxmox-autosnap, Snapshot-Stand je Gast, Backup-Läufe mit Ergebnis je Gast.
 // Aufgeteilt in Unterreiter: Überblick, Backup-Lauf (Steuerung durch das Tool), Snapshots (je Host), Gäste und Backup-Läufe (je Host).
-import { h, fmtDT, fmtMin, pill, fact, ctx, ui, fold, subTabs, hostSwitch, kpiBox } from './dom.js';
+import { h, fmtDT, fmtDate, fmtMin, pill, fact, ctx, ui, fold, subTabs, hostSwitch, kpiBox } from './dom.js';
 
 const WD = ['Sonntag', 'Montag', 'Dienstag', 'Mittwoch', 'Donnerstag', 'Freitag', 'Samstag'];
 const RES = { ok: ['ok', 'in Ordnung'], failed: ['critical', 'fehlgeschlagen'], interrupted: ['watch', 'unterbrochen'] };
@@ -379,13 +379,57 @@ function snapHistory(host) {
           { level: r.missing.length ? 'watch' : '' })));
 }
 
+const fmtBytes = (n) => (n >= 1e9 ? `${(n / 1e9).toFixed(1).replace('.', ',')} GB` : n >= 1e6 ? `${Math.round(n / 1e6)} MB` : `${Math.ceil(n / 1e3)} kB`);
+const nSnaps = (n) => `${n} ${n === 1 ? 'Snapshot' : 'Snapshots'}`;
+
+/** Snapshots, deren CT oder VM es nicht mehr gibt: auswählen und löschen. Vorausgewählt ist nichts. */
+function orphansCard(host, data) {
+  const o = host.orphans;
+  if (!o || !host.guests.length) return null;
+  const hostObj = data.hosts.find((x) => x.id === host.id);
+  const update = (text) => (hostObj ? h('div', { class: 'actions' }, h('button', { onclick: () => ctx.openUpdate(hostObj) }, text)) : null);
+  const url = `/api/hosts/${host.id}/snapshots`;
+  const title = h('h2', {}, `Verwaiste Snapshots auf ${host.label}`);
+  if (!o.supported) return h('section', { class: 'panel' }, title, h('div', { class: 'finding info' }, h('div', { class: 'sub' }, 'Snapshots von CTs und VMs, die es nicht mehr gibt, findet das Tool erst mit dem aktuellen Prüfskript auf dem Host.'), update('Skript aktualisieren')));
+  const scan = h('button', { disabled: !host.reachable, onclick: () => ctx.act(() => ctx.api('POST', url, { action: 'orphans-scan' }), 'Neu gesucht.') }, 'Neu suchen');
+  const intro = h('p', { class: 'sub' }, 'Snapshots auf ZFS-Platten, deren CT oder VM es nicht mehr gibt. Gelöscht werden nur die Snapshots, die übrig gebliebene Platte selbst bleibt.', o.ts ? ` Zuletzt gesucht: ${fmtDT(o.ts)}.` : '');
+  if (o.error) return h('section', { class: 'panel' }, title, intro, h('div', { class: 'finding watch' }, h('b', {}, 'Die Suche hat nicht geklappt.'), h('div', { class: 'sub' }, o.error)), h('div', { class: 'row' }, scan));
+  if (!o.volumes.length) return h('section', { class: 'panel' }, title, intro, h('p', {}, o.ts ? 'Keine gefunden.' : 'Noch nicht gesucht.'), h('div', { class: 'row' }, scan));
+
+  const del = h('button', { class: 'danger' });
+  const vols = o.volumes.map((v) => ({ v, all: h('input', { type: 'checkbox', disabled: !o.right, 'aria-label': `Alle Snapshots von ${v.dataset} auswählen` }), boxes: v.snaps.map((s) => ({ s, box: h('input', { type: 'checkbox', disabled: !o.right }) })) }));
+  const picked = () => vols.map((x) => ({ dataset: x.v.dataset, snaps: x.boxes.filter((y) => y.box.checked).map((y) => y.s.name) })).filter((x) => x.snaps.length);
+  const upd = () => {
+    const n = picked().reduce((sum, x) => sum + x.snaps.length, 0);
+    del.textContent = n ? `${nSnaps(n)} löschen` : 'Ausgewählte löschen'; del.disabled = !n || !host.reachable;
+    for (const x of vols) { const c = x.boxes.filter((y) => y.box.checked).length; x.all.checked = c === x.boxes.length; x.all.indeterminate = c > 0 && c < x.boxes.length; }
+  };
+  for (const x of vols) { x.all.addEventListener('change', () => { x.boxes.forEach((y) => { y.box.checked = x.all.checked; }); upd(); }); x.boxes.forEach((y) => y.box.addEventListener('change', upd)); }
+  upd();
+  del.addEventListener('click', () => {
+    const items = picked(), n = items.reduce((sum, x) => sum + x.snaps.length, 0);
+    if (!confirm(`${nSnaps(n)} auf ${host.label} endgültig löschen?\n\n${items.map((x) => `${x.dataset}: ${x.snaps.length}`).join('\n')}\n\nDas lässt sich nicht rückgängig machen.`)) return;
+    del.disabled = true;
+    ctx.act(() => ctx.api('POST', url, { action: 'orphans-delete', items }), `${nSnaps(n)} gelöscht.`);
+  });
+  return h('section', { class: 'panel' }, title, intro,
+    vols.map(({ v, all, boxes }) => h('div', { class: 'form-sec' },
+      h('div', { class: 'row' }, h('label', {}, all, ' ', h('b', {}, `Gast ${v.vmid}`), ` · ${nSnaps(v.snaps.length)}`), h('span', { class: 'sub' }, `${v.dataset} · alle löschen gibt ${fmtBytes(v.freed)} frei`)),
+      v.elsewhere.length ? h('div', { class: 'finding watch' }, `Die Nummer ${v.vmid} gibt es noch auf ${v.elsewhere.map((e) => `${e.host} (${e.name})`).join(', ')}. Prüfe vor dem Löschen, ob diese Platte eine Kopie von dort ist.`) : null,
+      v.lastOkBackup ? h('div', { class: 'sub' }, `Letztes erfolgreiches Backup dieses Gastes auf ${host.label}: ${fmtDT(v.lastOkBackup)}`) : null,
+      fold(`orphan-${host.id}-${v.dataset}`, 'Einzelne Snapshots', null, () => h('div', { class: 'scroll' }, h('table', { class: 'mini' }, h('tbody', {}, boxes.map(({ s, box }) => h('tr', {},
+        h('td', {}, h('label', {}, box, ` ${s.name}`)), h('td', {}, s.label ? SNAP_LBL[s.label] ?? s.label : 'von Hand'), h('td', {}, fmtDate(s.ts)), h('td', {}, fmtBytes(s.used)))))))))),
+    !o.right ? h('div', { class: 'finding info' }, h('div', { class: 'sub' }, 'Zum Löschen fehlt auf diesem Host das Recht „Verwaiste Snapshots löschen“. Du gibst es bei „Skript aktualisieren“ mit dem root-Passwort frei.'), update('Recht freigeben')) : null,
+    h('div', { class: 'row' }, o.right ? del : null, scan));
+}
+
 function snapshotsTab(b, data) {
-  const hosts = b.hosts.filter((x) => x.supported && x.autosnap?.known);
+  const hosts = b.hosts.filter((x) => x.supported && (x.autosnap?.known || x.orphans?.volumes.length));
   if (!hosts.length) return h('p', { class: 'empty' }, 'Auf keinem Host wurde proxmox-autosnap gefunden.');
   return hostSwitch('bk-host', hosts.map((x) => ({ id: x.id, label: x.label, level: x.supported ? (x.autosnap?.enabled ? 'ok' : 'watch') : 'unknown' })), (id) => {
     const host = b.hosts.find((x) => x.id === id);
     if (!host.supported) return unsupported(host, data);
-    return [h('section', { class: 'panel' }, h('h2', {}, `Zustand auf ${host.label}`), autosnapBox(host), snapControlBox(host, data)), planCard(host, data), snapHistory(host),
+    return [h('section', { class: 'panel' }, h('h2', {}, `Zustand auf ${host.label}`), autosnapBox(host), snapControlBox(host, data)), orphansCard(host, data), planCard(host, data), snapHistory(host),
       host.autosnap?.log?.length ? fold(`snaplog-${host.id}`, 'Letzte Meldungen von autosnap', `${host.autosnap.log.length} ${host.autosnap.log.length === 1 ? 'Zeile' : 'Zeilen'}`, () => h('pre', { class: 'log' }, host.autosnap.log.join('\n'))) : null];
   });
 }
@@ -415,7 +459,7 @@ export function backupsView(b, data) {
   if (!b) return h('p', { class: 'empty' }, 'Keine Daten. Bitte neu laden.');
   const outdated = b.hosts.filter((x) => x.reachable && !x.supported && x.gate.version != null);
   const running = b.control?.job?.phase === 'läuft';
-  const { nav, cur } = subTabs('bk', [['ueberblick', 'Überblick'], ['lauf', 'Backup-Lauf', running ? 'läuft' : null], ['snapshots', 'Snapshots'], ['gaeste', 'Gäste', b.kpi.problems || null], ['laeufe', 'Backup-Läufe']]);
+  const { nav, cur } = subTabs('bk', [['ueberblick', 'Überblick'], ['lauf', 'Backup-Lauf', running ? 'läuft' : null], ['snapshots', 'Snapshots', b.hosts.reduce((n, x) => n + (x.orphans?.volumes ?? []).reduce((m, v) => m + v.snaps.length, 0), 0) || null], ['gaeste', 'Gäste', b.kpi.problems || null], ['laeufe', 'Backup-Läufe']]);
   const body = { ueberblick: () => overviewTab(b, data), lauf: () => laufTab(b), snapshots: () => snapshotsTab(b, data), gaeste: () => guestsTab(b, data), laeufe: () => runsTab(b, data) }[cur]();
   return [
     outdated.map((x) => h('div', { class: 'banner warn' }, h('div', {}, h('b', {}, `Das Prüfskript auf ${x.label} ist veraltet (Version ${x.gate.version}).`), h('div', { class: 'sub' }, `Für Backups und Snapshots wird Version ${x.gate.expected} gebraucht.`)),

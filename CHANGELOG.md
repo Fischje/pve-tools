@@ -3,6 +3,12 @@
 Neueste Version oben. Die Oberfläche liest die Versionsnummer und die letzten Einträge aus dieser Datei.
 Bei jeder Auslieferung die dritte Stelle hochzählen und hier einen Eintrag ergänzen (siehe `CLAUDE.md`).
 
+## 0.6.21 – 2026-12-22
+- Backups & Snapshots, Reiter „Snapshots“: Neuer Abschnitt „Verwaiste Snapshots“. Er zeigt Snapshots von CTs und VMs, die es nicht mehr gibt, mit Alter und belegtem Platz. Du kannst sie einzeln oder zusammen auswählen und löschen. Vorausgewählt ist nichts.
+- Gesucht wird bei jeder Abfrage (etwa stündlich) oder mit „Neu suchen“, auf den ZFS-Speichern von Proxmox. Die übrig gebliebene Platte selbst löscht das Tool nicht.
+- Gibt es die Nummer noch auf einem anderen Host, steht ein Hinweis dabei, weil die Platte dann eine Kopie von dort sein kann.
+- Auf den Hosts ist „Skript aktualisieren“ nötig (Reiter „Hosts einrichten“). Zum Löschen dort den neuen Haken „Verwaiste Snapshots löschen erlauben“ setzen. Der Host prüft vor jedem Löschen selbst, dass es den Gast wirklich nicht mehr gibt.
+
 ## 0.6.20 – 2026-12-19
 - Snapshot-Verlauf: Er war direkt nach dem Update leer, bis das Tool die Snapshots das nächste Mal abfragte (bis zu einer Stunde). Jetzt stehen die schon bekannten Snapshots sofort drin.
 

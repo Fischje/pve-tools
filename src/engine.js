@@ -147,6 +147,7 @@ export class Engine {
     const guests = await step('Gäste', () => client.guests());
     if (guests) this.db.replaceGuests(hostId, guests, now);
     if (guests?.length) { const sn = await step('Snapshots', () => client.snapshots()); if (sn) this.db.replaceSnaps(hostId, sn, now); }
+    if ((this.db.getHostState(hostId)?.gateVersion ?? 1) >= 15) await this.readOrphans(hostId, client);
     const as = await step('Snapshot-Skripte', () => client.autosnap());
     if (as) this.db.setAutosnap(hostId, as, now);
     const tasks = await step('Backup-Aufgaben', () => client.backupTasks());
@@ -157,6 +158,39 @@ export class Engine {
         if (r) this.db.setTaskResult(upid, r.job, r.guests);
       }
     }
+  }
+
+  // ---- Verwaiste Snapshots (Platten, deren Gast es nicht mehr gibt) ----
+  orphansOf(hostId) { try { return JSON.parse(this.db.getSetting(`orphans:${hostId}`) ?? 'null'); } catch { return null; } }
+  /** Liste neu lesen und merken. Ein Fehler wird mitgemerkt, damit die Oberfläche nicht „keine gefunden“ zeigt. */
+  async readOrphans(hostId, client = this.client(hostId)) {
+    let r;
+    try { r = { volumes: await client.orphans(), error: null }; } catch (e) { this.log(`[${hostId}] Verwaiste Snapshots: ${e.message}`); r = { volumes: [], error: e.message }; }
+    this.db.setSetting(`orphans:${hostId}`, JSON.stringify({ ...r, ts: this.now().getTime() }));
+    return r;
+  }
+  /** Ausgewählte verwaiste Snapshots löschen. items: [{ dataset, snaps: [Name …] }], nur was in der zuletzt gelesenen Liste steht. */
+  async deleteOrphans(hostId, items) {
+    if (!this.hostRights(hostId).includes('snapshots-loeschen')) throw new Error('Für diesen Host ist das Recht „Verwaiste Snapshots löschen“ nicht freigegeben. Im Reiter „Hosts einrichten“ bei „Skript aktualisieren“ freigeben.');
+    const known = new Map((this.orphansOf(hostId)?.volumes ?? []).map((v) => [v.dataset, v]));
+    if (!Array.isArray(items) || !items.length) throw new Error('Nichts ausgewählt');
+    const jobs = items.map((it) => {
+      const vol = known.get(it?.dataset), names = [...new Set(Array.isArray(it?.snaps) ? it.snaps : [])];
+      if (!vol || !names.length || !names.every((n) => vol.snaps.some((s) => s.name === n))) throw new Error('Die Liste hat sich geändert. Bitte neu suchen und noch einmal auswählen.');
+      return { vol, names };
+    });
+    const errors = []; let deleted = 0;
+    for (const { vol, names } of jobs) {
+      let done = 0;
+      try {
+        for (let i = 0; i < names.length; i += 50) { const part = names.slice(i, i + 50); await this.client(hostId).deleteOrphans(vol.dataset, part); done += part.length; }
+      } catch (e) { errors.push(`${vol.dataset}: ${e.message}`); }
+      if (done) this.event(hostId, null, `${done} ${done === 1 ? 'verwaister Snapshot' : 'verwaiste Snapshots'} von ${vol.dataset} gelöscht (Gast ${vol.vmid} gibt es nicht mehr)`);
+      deleted += done;
+    }
+    await this.readOrphans(hostId);
+    if (errors.length) throw new Error(`${deleted} gelöscht, nicht gelöscht: ${errors.join(' · ')}`);
+    return deleted;
   }
 
   /** Läuft ein von uns gestarteter Test nicht mehr? Dann Ergebnis aus dem Testprotokoll lesen und verbuchen. */

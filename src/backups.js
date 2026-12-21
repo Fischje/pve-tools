@@ -35,6 +35,21 @@ export function parseSnapshots(text) {
   return out;
 }
 
+/** Ausgabe von „verwaiste-snapshots“ -> Platten ohne Gast mit ihren Snapshots (neueste zuerst). Platten ohne Snapshots fallen weg. */
+export function parseOrphans(text) {
+  const vols = new Map();
+  for (const line of String(text ?? '').split('\n')) {
+    const c = line.split('\t');
+    if (c[0] === 'platte' && c.length === 5) vols.set(c[1], { dataset: c[1], vmid: Number(c[2]), freed: Number(c[3]) || 0, referenced: Number(c[4]) || 0, snaps: [] });
+    else if (c[0] === 'snap' && c.length === 4) {
+      const i = c[1].indexOf('@'), name = c[1].slice(i + 1);
+      vols.get(c[1].slice(0, i))?.snaps.push({ name, label: LABEL_RE.exec(name)?.[2] ?? null, ts: Number(c[2]) * 1000 || null, used: Number(c[3]) || 0 });
+    }
+  }
+  return [...vols.values()].filter((v) => v.snaps.length).map((v) => ({ ...v, snaps: v.snaps.sort((a, b) => (b.ts ?? 0) - (a.ts ?? 0)) }))
+    .sort((a, b) => a.vmid - b.vmid || a.dataset.localeCompare(b.dataset));
+}
+
 /** Liste der vzdump-Aufgaben (JSON-Feld von pvesh) */
 export function parseTasks(text) {
   const list = json(text);

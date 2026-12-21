@@ -55,6 +55,16 @@ export function demoGuests(hostId) {
   return (GUESTS[hostId] ?? []).map(([vmid, name, status, tags]) => ({ vmid, name, status, tags, maxmem: 536870912 }));
 }
 
+/** Platten ohne Gast (nur pve): eine von einem gelöschten Container, eine, deren Nummer es noch auf dem router gibt. */
+export function demoOrphans(hostId, now) {
+  if (hostId !== 'pve') return [];
+  const ago = (days) => Math.floor((now.getTime() - days * 864e5) / 1000);
+  return [
+    { dataset: 'rpool/data/subvol-131-disk-0', vmid: 131, referenced: 3.4e9, snaps: [['autohourly261012080501', 22, 41e6], ['autohourly261012090501', 21.9, 38e6], ['autoweekly261011002501', 23, 610e6], ['vor-update', 60, 1.2e9]].map(([name, d, used]) => ({ name, ts: ago(d), used })) },
+    { dataset: 'fast/vm/subvol-115-disk-0', vmid: 115, referenced: 1.1e9, snaps: [['automonthly261001004501', 33, 95e6]].map(([name, d, used]) => ({ name, ts: ago(d), used })) },
+  ];
+}
+
 export function demoSnapshots(hostId, now) {
   const lastSunday = new Date(now.getFullYear(), now.getMonth(), now.getDate() - now.getDay(), 0, 25, 0);
   const firstOfMonth = new Date(now.getFullYear(), now.getMonth(), 1, 0, 45, 0);

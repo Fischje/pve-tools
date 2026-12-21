@@ -170,6 +170,8 @@ export function createApp({ db, engine, auth, allowPublic = false, provisioner =
         if (b.action === 'mode') { if (b.mode !== 'tool') throw new Error('Ungültiger Modus'); await engine.setSnapMode(hostId, 'tool'); }
         else if (b.action === 'switch') await engine.setSnapSwitch(hostId, !!b.on);
         else if (b.action === 'plan') await engine.setSnapPlan(hostId, { plan: b.plan, keep: b.keep, pauseDay: 'pauseDay' in b ? b.pauseDay : undefined });
+        else if (b.action === 'orphans-scan') { const r = await engine.readOrphans(hostId); if (r.error) throw new Error(r.error); }
+        else if (b.action === 'orphans-delete') return send(res, 200, { ok: true, deleted: await engine.deleteOrphans(hostId, b.items) });
         else if (b.action === 'dryrun') {
           if (!['hourly', 'weekly', 'monthly'].includes(b.label)) throw new Error('Ungültige Bezeichnung');
           return send(res, 200, { ok: true, text: await engine.snapDryRun(hostId, b.label) });

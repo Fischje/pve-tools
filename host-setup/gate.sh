@@ -21,6 +21,7 @@
 #   snapshots                    alle Snapshots aller Gäste dieses Knotens (JSON je Gast)
 #   tasks                        letzte vzdump-Aufgaben dieses Knotens, laufende und beendete (JSON)
 #   tasklog <UPID>               Protokoll einer vzdump-Aufgabe (JSON)
+#   verwaiste-snapshots          ZFS-Snapshots von Gast-Platten, deren Gast es nicht mehr gibt (nur in den ZFS-Speichern aus storage.cfg)
 #   autosnap                     Zustand der Snapshot-Skripte (Schalter, Aufbewahrung, Cron, letzte Meldungen)
 #   rechte                       Welche Rechtegruppen für dieses Skript freigegeben sind (Datei /etc/diskmon/rechte)
 #   energie                      Bestandsaufnahme Stromsparen: System/BIOS, CPU-Regelung, C-States, ASPM je PCIe-Gerät, SATA (nur lesend)
@@ -32,6 +33,9 @@
 #   snap-conf <stündlich> <wöchentlich> <monatlich> <pausentag> <monatstag>
 #                                            schreibt /etc/autosnap.conf (Aufbewahrung 1–99/1–52/1–36, Pausentag 0=keiner oder 1–7, Monatstag 1–28)
 #   snap-dryrun hourly|weekly|monthly        Probelauf ohne Wirkung (zeigt, welche Container betroffen wären)
+# Verwaiste Snapshots löschen (PVE-Hosts, Recht "snapshots-loeschen"):
+#   verwaist-loeschen <dataset>@<snap>[,<snap>…]  zfs destroy für einzelne Snapshots. Das Skript prüft vorher selbst noch einmal, dass es den
+#                                            Gast nicht mehr gibt. Platten (Datasets, Volumes) löscht es nie.
 # Backups (PVE-Hosts, Recht "backup-starten") und Herunterfahren (PBS, Recht "herunterfahren"):
 #   storage-status <name>                    Zustand eines Speichers (lesend, ohne Recht), z. B. ob der PBS erreichbar ist
 #   backup-start <speicher> all              vzdump --all 1 als eigener systemd-Dienst (läuft weiter, auch wenn die SSH-Verbindung abbricht)
@@ -47,7 +51,7 @@
 set -euo pipefail
 
 # Version dieses Prüfskripts. Das Tool vergleicht sie mit der eigenen und zeigt veraltete Hosts an. Bei Änderungen hochzählen.
-GATE_VERSION=14
+GATE_VERSION=15
 
 fail() { echo "gate: $*" >&2; exit 64; }
 
@@ -69,6 +73,34 @@ num_ok() { [[ "$1" =~ ^[0-9]{1,13}$ ]] || fail "keine Zahl: $1"; }
 RECHTE=/etc/diskmon/rechte
 recht() { [[ -r "$RECHTE" ]] && grep -qx "$1" "$RECHTE"; }
 need() { recht "$1" || fail "Recht '$1' ist für diesen Host nicht freigegeben (Reiter Hosts einrichten, Skript aktualisieren)"; }
+
+# ---- Verwaiste Snapshots: Platten in den ZFS-Speichern von Proxmox, zu denen es in keiner Gast-Konfiguration mehr etwas gibt.
+# Im Zweifel gilt eine Platte als "gehört noch jemandem": Lässt sich die Konfiguration nicht sicher lesen, bricht das Skript ab.
+declare -A GAST=() BELEGT=()
+SPEICHER=()
+verwaist_vorbereiten() {
+  local liste text ids namen x
+  # /etc/pve ist ein eingehängtes Dateisystem (pmxcfs). Ist es nicht da, sähen alle Gäste gelöscht aus.
+  mountpoint -q /etc/pve || fail "/etc/pve ist nicht eingehängt (Dienst pve-cluster), Gäste nicht sicher bestimmbar"
+  # Alle Knoten eines Clusters, damit Kopien von Gästen anderer Knoten (Replikation) nicht als verwaist gelten.
+  liste="$(find /etc/pve/nodes -type f \( -path '*/lxc/*.conf' -o -path '*/qemu-server/*.conf' \))" || fail "Gast-Konfiguration nicht lesbar"
+  [[ -n "$liste" ]] || fail "keine Gast-Konfiguration gefunden, Gäste nicht sicher bestimmbar"
+  ids="$(sed -n 's#.*/\([0-9]\{1,9\}\)\.conf$#\1#p' <<< "$liste")"
+  for x in $ids; do GAST[$x]=1; done
+  # Platten, die in irgendeiner Konfiguration stehen, auch wenn ihre Nummer zu einem anderen Gast gehört.
+  text="$(while IFS= read -r x; do cat "$x" || exit 1; done <<< "$liste")" || fail "Gast-Konfiguration nicht lesbar"
+  namen="$(grep -oE '(vm|subvol|base|basevol)-[0-9]+-[A-Za-z0-9_.-]+' <<< "$text" || true)"
+  for x in $namen; do BELEGT[$x]=1; done
+  text="$(cat /etc/pve/storage.cfg)" || fail "storage.cfg nicht lesbar"
+  mapfile -t SPEICHER < <(awk '/^[a-z]+:/ { z = ($1 == "zfspool:") } z && $1 == "pool" { print $2 }' <<< "$text" | sort -u)
+}
+# verwaist <dataset> <speicher>: Gast-Platte direkt in diesem Speicher, deren Gast es nicht mehr gibt? Setzt VMID.
+verwaist() {
+  local rest="${1#"$2"/}"
+  [[ "$rest" != "$1" && "$rest" =~ ^((base|basevol)-[0-9]+-[A-Za-z0-9_.-]+/)?(vm|subvol|base|basevol)-([0-9]+)-[A-Za-z0-9_.-]+$ ]] || return 1
+  VMID="${BASH_REMATCH[4]}"
+  [[ -z "${GAST[$VMID]:-}" && -z "${BELEGT[${rest##*/}]:-}" ]]
+}
 
 case "${a[0]}" in
   version)
@@ -131,6 +163,39 @@ case "${a[0]}" in
         printf '%s\t%s\t' "$t" "$id"; pvesh get "/nodes/$node/$t/$id/snapshot" --output-format json | tr -d '\n'; echo
       done
     done ;;
+  verwaiste-snapshots)
+    [[ ${#a[@]} -eq 1 ]] || fail "zu viele Argumente"
+    command -v pvesh >/dev/null 2>&1 && command -v zfs >/dev/null 2>&1 || exit 0
+    verwaist_vorbereiten
+    for p in "${SPEICHER[@]}"; do
+      zfs list -H -o name "$p" >/dev/null 2>&1 || continue # Speicher eines anderen Knotens oder Pool nicht importiert
+      platten="$(zfs list -H -p -r -t filesystem,volume -o name,usedbysnapshots,referenced "$p")" || fail "Platten in $p nicht lesbar"
+      snaps="$(zfs list -H -p -r -t snapshot -o name,creation,used "$p")" || fail "Snapshots in $p nicht lesbar"
+      while IFS=$'\t' read -r n s r; do
+        if verwaist "$n" "$p"; then printf 'platte\t%s\t%s\t%s\t%s\n' "$n" "$VMID" "$s" "$r"; fi
+      done <<< "$platten"
+      while IFS=$'\t' read -r n c u; do
+        # __base__ gehört zu Vorlagen und trägt verknüpfte Klone.
+        [[ -n "$n" && "${n#*@}" != __base__ ]] || continue
+        if verwaist "${n%%@*}" "$p"; then printf 'snap\t%s\t%s\t%s\n' "$n" "$c" "$u"; fi
+      done <<< "$snaps"
+    done ;;
+  verwaist-loeschen)
+    need snapshots-loeschen
+    [[ ${#a[@]} -eq 2 && "${a[1]}" =~ ^([A-Za-z0-9][A-Za-z0-9_.:/-]{0,200})@([A-Za-z0-9_.:-]+(,[A-Za-z0-9_.:-]+){0,49})$ ]] || fail "Argumente: verwaist-loeschen <dataset>@<snap>[,<snap>…]"
+    ds="${BASH_REMATCH[1]}"; liste="${BASH_REMATCH[2]}"
+    command -v pvesh >/dev/null 2>&1 && command -v zfs >/dev/null 2>&1 || fail "kein Proxmox-Host mit ZFS"
+    verwaist_vorbereiten
+    ok=0
+    for p in "${SPEICHER[@]}"; do if verwaist "$ds" "$p"; then ok=1; break; fi; done
+    (( ok )) || fail "nicht verwaist: $ds gehört zu einem vorhandenen Gast oder ist keine Gast-Platte"
+    IFS=, read -r -a sn <<< "$liste"
+    for s in "${sn[@]}"; do
+      [[ "$s" != __base__ ]] || fail "__base__ wird nicht gelöscht"
+      zfs list -H -t snapshot -o name "$ds@$s" >/dev/null 2>&1 || fail "Snapshot gibt es nicht: $s"
+    done
+    # Immer mit @ und ohne -r/-R: So kann der Befehl nur diese Snapshots löschen, nie die Platte oder Klone.
+    exec zfs destroy "$ds@$liste" ;;
   tasks)
     [[ ${#a[@]} -eq 1 ]] || fail "zu viele Argumente"
     command -v pvesh >/dev/null 2>&1 || exit 0
