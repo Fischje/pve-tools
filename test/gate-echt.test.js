@@ -119,7 +119,8 @@ fake('mountpoint', `[[ ! -e "${P('kein-pve')}" ]]`);
 fake('zfs', `S="${P('zfs-snaps')}"; ziel="\${!#}"
 if [[ "$1" == destroy ]]; then echo "zfs $*" >> "${P('aufrufe.log')}"; exit 0; fi
 [[ "$ziel" == gibtsnicht* ]] && exit 1
-if [[ "$*" == *"-t filesystem,volume"* ]]; then cut -d@ -f1 "$S" | grep "^$ziel/" | sort -u | while read -r n; do printf '%s\\t2000\\t5000\\n' "$n"; done
+if [[ "$*" == "list -H -r -t filesystem,volume -o name "* ]]; then echo "$ziel"; [[ "$ziel" == *base-130* ]] && echo "$ziel/vm-133-disk-0"; exit 0
+elif [[ "$*" == *"-t filesystem,volume"* ]]; then cut -d@ -f1 "$S" | grep "^$ziel/" | sort -u | while read -r n; do printf '%s\\t2000\\t5000\\t7000\\n' "$n"; done
 elif [[ "$*" == *"-t snapshot"*"creation"* ]]; then grep "^$ziel/" "$S" | while read -r n; do printf '%s\\t1793000000\\t1000\\n' "$n"; done
 elif [[ "$*" == *"-t snapshot"* ]]; then grep -xF -- "$ziel" "$S"
 else echo "$ziel"; fi`);
@@ -128,9 +129,10 @@ writeFileSync(P('gate.sh'), gate.replaceAll('/etc/pve', P('pve')));
 test('Verwaiste Snapshots über das echte Prüfskript: nur Platten ohne Gast in den Proxmox-Speichern', async () => {
   const vols = await client.orphans();
   // nicht dabei: vorhandener Gast, Gast auf anderem Knoten, von 109 eingebundene Platte 140, __base__, tiefer liegende Kopie, andere Datasets, andere Pools
-  assert.deepEqual(vols.map((v) => v.dataset), ['rpool/data/subvol-131-disk-0']);
-  assert.equal(vols[0].vmid, 131); assert.equal(vols[0].freed, 2000);
-  assert.deepEqual(vols[0].snaps.map((s) => [s.name, s.label, s.ts]), [['autohourly1', 'hourly', 1793000000000], ['autoweekly1', 'weekly', 1793000000000]]);
+  assert.deepEqual(vols.map((v) => v.dataset), ['rpool/data/base-130-disk-0', 'rpool/data/subvol-131-disk-0']);
+  assert.deepEqual(vols[0].snaps, [], '__base__ wird nicht angeboten');
+  assert.deepEqual([vols[1].vmid, vols[1].freed, vols[1].used], [131, 2000, 7000]);
+  assert.deepEqual(vols[1].snaps.map((s) => [s.name, s.label, s.ts]), [['autohourly1', 'hourly', 1793000000000], ['autoweekly1', 'weekly', 1793000000000]]);
 });
 
 test('Verwaiste Snapshots löschen über das echte Prüfskript: nur mit Recht, nur wirklich verwaiste', async () => {
@@ -152,4 +154,22 @@ test('Verwaiste Snapshots löschen über das echte Prüfskript: nur mit Recht, n
   assert.deepEqual(destroyed(), []);
   await client.deleteOrphans(ds, ['autohourly1', 'autoweekly1']);
   assert.deepEqual(destroyed(), [`zfs destroy ${ds}@autohourly1,autoweekly1`]);
+});
+
+test('Übrig gebliebene Platte löschen über das echte Prüfskript: eigenes Recht, dieselbe Prüfung, keine Klone', async () => {
+  const ds = 'rpool/data/subvol-131-disk-0', destroyed = () => log().filter((x) => x.startsWith('zfs destroy -r'));
+  await assert.rejects(() => client.deleteOrphanDisk(ds), /Recht 'platten-loeschen'/, 'das Recht für Snapshots reicht nicht');
+  writeFileSync(P('rechte'), 'platten-loeschen\n');
+  for (const d of ['rpool/data', 'rpool', 'rpool/data/subvol-109-disk-0', 'rpool/data/vm-120-disk-0', 'rpool/data/subvol-140-disk-1', 'rpool/data/notizen', 'rpool/data/kopie/subvol-131-disk-0', 'tank/subvol-131-disk-9']) {
+    await assert.rejects(() => client.deleteOrphanDisk(d), /nicht verwaist/, d);
+  }
+  await assert.rejects(() => client.deleteOrphanDisk('rpool/data/base-130-disk-0'), /andere Platten/);
+  await assert.rejects(() => client.deleteOrphanDisk(`${ds}@autohourly1`), /Argumente/);
+  await assert.rejects(() => client.deleteOrphanDisk('-r rpool'), /Argumente/);
+  writeFileSync(P('kein-pve'), '');
+  await assert.rejects(() => client.deleteOrphanDisk(ds), /nicht eingehängt/);
+  rmSync(P('kein-pve'));
+  assert.deepEqual(destroyed(), []);
+  await client.deleteOrphanDisk(ds);
+  assert.deepEqual(destroyed(), [`zfs destroy -r ${ds}`]);
 });

@@ -35,7 +35,9 @@
 #   snap-dryrun hourly|weekly|monthly        Probelauf ohne Wirkung (zeigt, welche Container betroffen wären)
 # Verwaiste Snapshots löschen (PVE-Hosts, Recht "snapshots-loeschen"):
 #   verwaist-loeschen <dataset>@<snap>[,<snap>…]  zfs destroy für einzelne Snapshots. Das Skript prüft vorher selbst noch einmal, dass es den
-#                                            Gast nicht mehr gibt. Platten (Datasets, Volumes) löscht es nie.
+#                                            Gast nicht mehr gibt. Platten (Datasets, Volumes) löscht dieser Befehl nie.
+# Übrig gebliebene Platten löschen (PVE-Hosts, Recht "platten-loeschen"):
+#   platte-loeschen <dataset>                zfs destroy -r für eine Gast-Platte samt ihren Snapshots, nur nach derselben Prüfung
 # Backups (PVE-Hosts, Recht "backup-starten") und Herunterfahren (PBS, Recht "herunterfahren"):
 #   storage-status <name>                    Zustand eines Speichers (lesend, ohne Recht), z. B. ob der PBS erreichbar ist
 #   backup-start <speicher> all              vzdump --all 1 als eigener systemd-Dienst (läuft weiter, auch wenn die SSH-Verbindung abbricht)
@@ -51,7 +53,7 @@
 set -euo pipefail
 
 # Version dieses Prüfskripts. Das Tool vergleicht sie mit der eigenen und zeigt veraltete Hosts an. Bei Änderungen hochzählen.
-GATE_VERSION=15
+GATE_VERSION=16
 
 fail() { echo "gate: $*" >&2; exit 64; }
 
@@ -169,10 +171,10 @@ case "${a[0]}" in
     verwaist_vorbereiten
     for p in "${SPEICHER[@]}"; do
       zfs list -H -o name "$p" >/dev/null 2>&1 || continue # Speicher eines anderen Knotens oder Pool nicht importiert
-      platten="$(zfs list -H -p -r -t filesystem,volume -o name,usedbysnapshots,referenced "$p")" || fail "Platten in $p nicht lesbar"
+      platten="$(zfs list -H -p -r -t filesystem,volume -o name,usedbysnapshots,referenced,used "$p")" || fail "Platten in $p nicht lesbar"
       snaps="$(zfs list -H -p -r -t snapshot -o name,creation,used "$p")" || fail "Snapshots in $p nicht lesbar"
-      while IFS=$'\t' read -r n s r; do
-        if verwaist "$n" "$p"; then printf 'platte\t%s\t%s\t%s\t%s\n' "$n" "$VMID" "$s" "$r"; fi
+      while IFS=$'\t' read -r n s r u; do
+        if verwaist "$n" "$p"; then printf 'platte\t%s\t%s\t%s\t%s\t%s\n' "$n" "$VMID" "$s" "$r" "$u"; fi
       done <<< "$platten"
       while IFS=$'\t' read -r n c u; do
         # __base__ gehört zu Vorlagen und trägt verknüpfte Klone.
@@ -196,6 +198,20 @@ case "${a[0]}" in
     done
     # Immer mit @ und ohne -r/-R: So kann der Befehl nur diese Snapshots löschen, nie die Platte oder Klone.
     exec zfs destroy "$ds@$liste" ;;
+  platte-loeschen)
+    need platten-loeschen
+    [[ ${#a[@]} -eq 2 && "${a[1]}" =~ ^[A-Za-z0-9][A-Za-z0-9_.:/-]{0,200}$ ]] || fail "Argumente: platte-loeschen <dataset>"
+    ds="${a[1]}"
+    command -v pvesh >/dev/null 2>&1 && command -v zfs >/dev/null 2>&1 || fail "kein Proxmox-Host mit ZFS"
+    verwaist_vorbereiten
+    ok=0
+    for p in "${SPEICHER[@]}"; do if verwaist "$ds" "$p"; then ok=1; break; fi; done
+    (( ok )) || fail "nicht verwaist: $ds gehört zu einem vorhandenen Gast oder ist keine Gast-Platte"
+    # -r löscht auch darunter liegende Platten (verknüpfte Klone einer Vorlage). Deshalb nur, wenn es keine gibt.
+    unter="$(zfs list -H -r -t filesystem,volume -o name "$ds")" || fail "Platte gibt es nicht: $ds"
+    [[ "$unter" == "$ds" ]] || fail "unter $ds liegen noch andere Platten"
+    # Ohne -R und -f: Hängt ein Klon daran oder ist die Platte in Benutzung, lehnt ZFS ab.
+    exec zfs destroy -r "$ds" ;;
   tasks)
     [[ ${#a[@]} -eq 1 ]] || fail "zu viele Argumente"
     command -v pvesh >/dev/null 2>&1 || exit 0

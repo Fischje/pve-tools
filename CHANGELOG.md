@@ -3,6 +3,11 @@
 Neueste Version oben. Die Oberfläche liest die Versionsnummer und die letzten Einträge aus dieser Datei.
 Bei jeder Auslieferung die dritte Stelle hochzählen und hier einen Eintrag ergänzen (siehe `CLAUDE.md`).
 
+## 0.6.22 – 2026-12-22
+- Backups & Snapshots, Reiter „Snapshots“: Unter „Verwaiste Snapshots und Platten“ kannst du jetzt auch die übrig gebliebene Platte eines gelöschten CTs oder einer VM löschen, samt allen Snapshots darauf. Zur Bestätigung gibst du die Nummer des Gastes ein.
+- Platten ohne Snapshots stehen jetzt auch in der Liste, mit dem Platz, den sie belegen.
+- Auf den Hosts ist „Skript aktualisieren“ nötig (Reiter „Hosts einrichten“). Zum Löschen von Platten dort den neuen Haken „Übrig gebliebene Platten löschen erlauben“ setzen. Der Host prüft auch hier vor jedem Löschen selbst, dass keine CT und keine VM die Platte mehr benutzt.
+
 ## 0.6.21 – 2026-12-22
 - Backups & Snapshots, Reiter „Snapshots“: Neuer Abschnitt „Verwaiste Snapshots“. Er zeigt Snapshots von CTs und VMs, die es nicht mehr gibt, mit Alter und belegtem Platz. Du kannst sie einzeln oder zusammen auswählen und löschen. Vorausgewählt ist nichts.
 - Gesucht wird bei jeder Abfrage (etwa stündlich) oder mit „Neu suchen“, auf den ZFS-Speichern von Proxmox. Die übrig gebliebene Platte selbst löscht das Tool nicht.

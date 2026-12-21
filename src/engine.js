@@ -193,6 +193,18 @@ export class Engine {
     return deleted;
   }
 
+  /** Übrig gebliebene Platte eines gelöschten Gastes samt Snapshots löschen. vmid muss zur Platte passen (Bestätigung aus der Oberfläche). */
+  async deleteOrphanDisk(hostId, dataset, vmid) {
+    if (!this.hostRights(hostId).includes('platten-loeschen')) throw new Error('Für diesen Host ist das Recht „Übrig gebliebene Platten löschen“ nicht freigegeben. Im Reiter „Hosts einrichten“ bei „Skript aktualisieren“ freigeben.');
+    const vol = (this.orphansOf(hostId)?.volumes ?? []).find((v) => v.dataset === dataset);
+    if (!vol) throw new Error('Die Liste hat sich geändert. Bitte neu suchen und noch einmal auswählen.');
+    if (vmid !== vol.vmid) throw new Error('Die Nummer zur Bestätigung stimmt nicht. Es wurde nichts gelöscht.');
+    try {
+      await this.client(hostId).deleteOrphanDisk(dataset);
+      this.event(hostId, null, `Übrig gebliebene Platte ${dataset} samt Snapshots gelöscht (Gast ${vol.vmid} gibt es nicht mehr)`);
+    } finally { await this.readOrphans(hostId); }
+  }
+
   /** Läuft ein von uns gestarteter Test nicht mehr? Dann Ergebnis aus dem Testprotokoll lesen und verbuchen. */
   async reconcile(hostId, disk, now) {
     for (const run of this.db.runningRuns(hostId).filter((r) => r.serial === disk.serial)) {

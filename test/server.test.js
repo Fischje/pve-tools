@@ -514,6 +514,14 @@ test('Verwaiste Snapshots: anzeigen, löschen, Fehler und fehlendes Recht', asyn
   st.orphanHold = 'fast/vm/subvol-115-disk-0';
   const part = await post('pve', { action: 'orphans-delete', items: o.volumes.map((v) => ({ dataset: v.dataset, snaps: v.snaps.map((s) => s.name) })) });
   assert.equal(part.status, 400); assert.match(part.json.error, /^3 gelöscht, nicht gelöscht: fast\/vm\/subvol-115-disk-0: .*busy/);
+  assert.deepEqual((await pve()).volumes.map((v) => [v.vmid, v.snaps.length]), [[115, 1], [131, 0]], 'die Platte ohne Snapshots bleibt in der Liste');
+
+  // Platte löschen: nur mit passender Nummer, Fehler vom Host kommt an
+  const disk = (dataset, vmid) => post('pve', { action: 'orphan-disk-delete', dataset, vmid });
+  assert.match((await disk(ds, 115)).json.error, /Nummer/);
+  assert.equal((await disk('rpool/data/subvol-109-disk-0', 109)).status, 400);
+  assert.match((await disk('fast/vm/subvol-115-disk-0', 115)).json.error, /busy/);
+  assert.equal((await disk(ds, 131)).status, 200);
   assert.deepEqual((await pve()).volumes.map((v) => v.vmid), [115]);
 
   // Schlägt die Suche fehl, steht der Fehler da und nicht „keine gefunden“
@@ -523,5 +531,6 @@ test('Verwaiste Snapshots: anzeigen, löschen, Fehler und fehlendes Recht', asyn
 
   db.setSetting('rights:pve', JSON.stringify(['snapshots']));
   assert.match((await post('pve', { action: 'orphans-delete', items: [{ dataset: ds, snaps: ['x'] }] })).json.error, /nicht freigegeben/);
+  assert.match((await disk('fast/vm/subvol-115-disk-0', 115)).json.error, /nicht freigegeben/);
   close();
 });

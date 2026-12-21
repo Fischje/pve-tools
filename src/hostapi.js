@@ -72,6 +72,8 @@ export class HostClient {
   async orphans() { const r = await this.t.run('verwaiste-snapshots', 120000); if (r.code !== 0) throw new Error(r.stderr.trim() || 'Verwaiste Snapshots nicht lesbar'); return parseOrphans(r.stdout); }
   /** Höchstens 50 Snapshots einer Platte löschen. Ob sie wirklich verwaist ist, prüft das Prüfskript selbst noch einmal. */
   async deleteOrphans(dataset, names) { const r = await this.t.run(`verwaist-loeschen ${dataset}@${names.join(',')}`, 10 * 60000); if (r.code !== 0) throw new Error(r.stderr.trim() || 'Löschen fehlgeschlagen'); }
+  /** Übrig gebliebene Platte samt Snapshots löschen (Prüfskript ab Version 16, prüft selbst noch einmal). */
+  async deleteOrphanDisk(dataset) { const r = await this.t.run(`platte-loeschen ${dataset}`, 10 * 60000); if (r.code !== 0) throw new Error(r.stderr.trim() || 'Löschen fehlgeschlagen'); }
 
   /** Freigegebene Rechtegruppen dieses Hosts (Prüfskript ab Version 6). */
   async rights() { const r = await this.t.run('rechte', 15000); return r.code === 0 ? r.stdout.split('\n').map((x) => x.trim()).filter(Boolean) : []; }

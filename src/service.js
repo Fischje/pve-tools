@@ -285,7 +285,7 @@ export function backupOverview(engine) {
     // Verwaiste Snapshots. Gibt es die Nummer auf einem anderen Host, kann die Platte eine Kopie von dort sein: Hinweis in der Oberfläche.
     const orph = engine.orphansOf(host.id);
     const orphans = {
-      supported: (hs?.gateVersion ?? 1) >= 15, right: engine.hostRights(host.id).includes('snapshots-loeschen'), ts: iso(orph?.ts ?? null), error: orph?.error ?? null,
+      supported: (hs?.gateVersion ?? 1) >= 15, right: engine.hostRights(host.id).includes('snapshots-loeschen'), diskRight: engine.hostRights(host.id).includes('platten-loeschen'), ts: iso(orph?.ts ?? null), error: orph?.error ?? null,
       volumes: (orph?.volumes ?? []).map((v) => ({ ...v, snaps: v.snaps.map((s) => ({ ...s, ts: iso(s.ts) })), lastOkBackup: iso(lastOk.get(v.vmid) ?? null),
         elsewhere: engine.hosts.filter((o) => o.id !== host.id).flatMap((o) => db.guestsOf(o.id).filter((g) => g.vmid === v.vmid).map((g) => ({ host: o.label ?? o.id, name: g.name }))) })),
     };

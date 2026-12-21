@@ -86,7 +86,7 @@ export class DemoWorld {
     this.state = new Map(def.hosts.map((h) => [h.id, { up: true, bootAt: clock().getTime() - h.uptime * 1000, disks: new Map(def.disks[h.id].map((j) => [j.device.name, { json: j, running: null }])), scrubbing: Object.assign(new Set(), { canceled: new Set() }) }]));
   }
   /** Freigegebene Rechtegruppen je Host (Demo). */
-  rightsOf(id) { return this.rights?.get(id) ?? { pve: ['snapshots', 'snapshots-loeschen', 'backup-starten'], router: ['backup-starten', 'energie'], pbs: ['herunterfahren'] }[id] ?? []; }
+  rightsOf(id) { return this.rights?.get(id) ?? { pve: ['snapshots', 'snapshots-loeschen', 'platten-loeschen', 'backup-starten'], router: ['backup-starten', 'energie'], pbs: ['herunterfahren'] }[id] ?? []; }
   /** Von der Demo „gestarteter“ vzdump-Task, solange er läuft oder gerade fertig wurde. */
   vzdumpTask(id) {
     const v = this.state.get(id).vz; if (!v) return null;
@@ -189,7 +189,13 @@ export class DemoTransport {
       case 'verwaiste-snapshots': {
         if (st.orphanError) return { code: 64, stdout: '', stderr: st.orphanError };
         const vols = (st.orphans ??= demoOrphans(this.id, w.clock()));
-        return ok(vols.flatMap((v) => [['platte', v.dataset, v.vmid, v.snaps.reduce((n, s) => n + s.used, 0), v.referenced], ...v.snaps.map((s) => ['snap', `${v.dataset}@${s.name}`, s.ts, s.used])]).map((r) => r.join('\t')).join('\n') + '\n');
+        return ok(vols.flatMap((v) => [['platte', v.dataset, v.vmid, v.snaps.reduce((n, s) => n + s.used, 0), v.referenced, v.referenced + v.snaps.reduce((n, s) => n + s.used, 0)], ...v.snaps.map((s) => ['snap', `${v.dataset}@${s.name}`, s.ts, s.used])]).map((r) => r.join('\t')).join('\n') + '\n');
+      }
+      case 'platte-loeschen': {
+        if (!w.rightsOf(this.id).includes('platten-loeschen')) return { code: 64, stdout: '', stderr: "gate: Recht 'platten-loeschen' ist für diesen Host nicht freigegeben" };
+        if (st.orphanHold === a[1]) return { code: 1, stdout: '', stderr: `cannot destroy '${a[1]}': dataset is busy` };
+        (st.snapCalls ??= []).push(command);
+        st.orphans = (st.orphans ??= demoOrphans(this.id, w.clock())).filter((v) => v.dataset !== a[1]); return ok('');
       }
       case 'verwaist-loeschen': {
         if (!w.rightsOf(this.id).includes('snapshots-loeschen')) return { code: 64, stdout: '', stderr: "gate: Recht 'snapshots-loeschen' ist für diesen Host nicht freigegeben" };
