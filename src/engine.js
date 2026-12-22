@@ -4,7 +4,7 @@ import { Orchestrator } from './orchestrator.js';
 import { PowerMeters } from './power.js';
 import { DEFAULT_SETTINGS, decide, canStartManual, advanceProgress, dayKey } from './schedule.js';
 import { rate } from './rating.js';
-import { dueSnapshots, SNAP_DEFAULTS, LABEL_DE, planOf, cleanPlan } from './snapshots.js';
+import { dueSnapshots, dueLevels, defaultPlans, cleanLevels, SNAP_DEFAULTS, LABELS, LABEL_DE, planOf, cleanPlan } from './snapshots.js';
 import { ratePool } from './zfs.js';
 
 const MIN = 60000;
@@ -304,7 +304,13 @@ export class Engine {
     const as = this.db.getAutosnap(hostId);
     const now = this.now();
     const uptimeSec = hs.uptimeSec != null && hs.uptimeAt ? hs.uptimeSec + (now - hs.uptimeAt) / 1000 : null;
-    const due = dueSnapshots(now, { pauseDay: as?.pauseDay ?? null, enabled: !as || !as.known || as.enabled, uptimeSec, last: this.snapLast(hostId), plan: this.snapCtl(hostId).plan });
+    const opt = { pauseDay: as?.pauseDay ?? null, enabled: !as || !as.known || as.enabled, uptimeSec };
+    if (this.snapPlansActive(hostId)) {
+      const last = this.snapLast(hostId);
+      for (const g of this.snapGroups(hostId)) for (const label of dueLevels(now, g.levels, { ...opt, last: this.groupLast(last, g.key) })) await this.runSnapPlan(hostId, g, label);
+      return;
+    }
+    const due = dueSnapshots(now, { ...opt, last: this.snapLast(hostId), plan: this.snapCtl(hostId).plan });
     for (const { label, force } of due) await this.runSnapshot(hostId, label, { force });
   }
 
@@ -356,6 +362,141 @@ export class Engine {
     this.event(hostId, null, 'Snapshot-Planung geändert');
     await this.pollBackups(hostId, this.client(hostId), this.now(), true).catch(() => {});
   }
+  // ---- Snapshot-Pläne: gemeinsam für alle Hosts, Zuweisung je Host und Gast ----
+  /** Pläne gelten, wenn das Tool auslöst und auf dem Host Prüfskript (ab 19) und Wrapper (ab v3) sie kennen. Sonst läuft die bisherige Planung weiter. */
+  snapPlansActive(hostId) {
+    return this.snapCtl(hostId).mode === 'tool' && (this.db.getHostState(hostId)?.gateVersion ?? 1) >= 19 && (this.db.getAutosnap(hostId)?.wrapperVersion ?? 1) >= 3;
+  }
+  /** { standard, plans:[{id,name,levels}] }. Beim ersten Mal entstehen Intensiv, Normal und Sparsam aus der bisherigen Planung. */
+  snapPlans() {
+    try { const p = JSON.parse(this.db.getSetting('snapplans') ?? 'null'); if (p?.plans?.length) return p; } catch { /* neu anlegen */ }
+    const from = this.hosts.find((h) => this.snapPlansActive(h.id));
+    const p = defaultPlans(from && this.snapCtl(from.id).plan, from && this.db.getAutosnap(from.id)?.keep);
+    if (from) this.db.setSetting('snapplans', JSON.stringify(p)); // erst merken, wenn ein Host die Pläne wirklich benutzt
+    return p;
+  }
+  snapAssign(hostId) { try { return JSON.parse(this.db.getSetting(`snapassign:${hostId}`) ?? '{}'); } catch { return {}; } }
+
+  /**
+   * Plan eines Gastes. value: 'standard' | 'none' | 'own' | Plan-Kennung; levels: null = keine Snapshots; key gruppiert Gäste mit demselben Plan.
+   * Standard heißt: Gäste mit dem Tag bekommen den Standard-Plan. VMs nur dort, wo sie schon bisher dabei waren (nicht bei „nur laufende Container“).
+   */
+  guestPlan(hostId, g, { plans = this.snapPlans(), assign = this.snapAssign(hostId), as = this.db.getAutosnap(hostId) } = {}) {
+    const a = assign[g.vmid], named = (id) => plans.plans.find((p) => p.id === id);
+    if (a?.plan === 'none') return { value: 'none', key: null, name: 'Kein Snapshot', levels: null, since: a.since };
+    if (a?.plan === 'own') return { value: 'own', key: `g${g.vmid}`, name: 'Eigener Plan', levels: a.levels, since: a.since };
+    const p = a && named(a.plan);
+    if (p) return { value: p.id, key: p.id, name: p.name, levels: p.levels, since: a.since };
+    const std = named(plans.standard) ?? plans.plans[0], on = g.tags.includes(as?.tag ?? 'autosnap') && !(g.type === 'qemu' && as?.onlyRunning);
+    return { value: 'standard', key: on ? std.id : null, name: std.name, levels: on ? std.levels : null, since: a?.since ?? null };
+  }
+  /** Gäste eines Hosts, zusammengefasst nach Plan. */
+  snapGroups(hostId) {
+    const o = { plans: this.snapPlans(), assign: this.snapAssign(hostId), as: this.db.getAutosnap(hostId) }, groups = new Map();
+    for (const g of this.db.guestsOf(hostId)) {
+      if (g.template) continue;
+      const p = this.guestPlan(hostId, g, o);
+      if (!p.levels) continue;
+      if (!groups.has(p.key)) groups.set(p.key, { key: p.key, name: p.value === 'own' ? `eigener Plan von ${g.vmid}` : p.name, levels: p.levels, vmids: [] });
+      groups.get(p.key).vmids.push(g.vmid);
+    }
+    return [...groups.values()];
+  }
+  /** Letzte Läufe eines Plans. Für „Intensiv“ zählen anfangs die Läufe vor der Umstellung, sonst liefe die Wochensicherung sofort noch einmal. */
+  groupLast(last, key) {
+    return Object.fromEntries(LABELS.map((l) => [l, last[`${key}:${l}`] ?? (key === 'intensiv' ? last[l] : undefined)]).filter(([, v]) => v));
+  }
+  async runSnapPlan(hostId, group, label, { manual = false } = {}) {
+    this.snapGuard(hostId);
+    const now = this.now();
+    this.snapRunning.set(hostId, { label, plan: group.name, since: now.getTime(), manual });
+    let r;
+    try { r = await this.client(hostId).snapPlan(label, group.levels[label].keep, group.vmids); } finally { this.snapRunning.delete(hostId); }
+    this.db.setSetting(`snaplast:${hostId}`, JSON.stringify({ ...this.snapLast(hostId), [`${group.key}:${label}`]: { ts: now.getTime(), ok: r.ok, text: r.text.slice(-200) } }));
+    const what = `Snapshots „${group.name}“ (${LABEL_DE[label]}, ${group.vmids.length} ${group.vmids.length === 1 ? 'Gast' : 'Gäste'})`;
+    this.event(hostId, null, r.ok ? `${what} ausgelöst${manual ? ' – von Hand' : ''}` : `${what} fehlgeschlagen: ${r.text || `Code ${r.code}`}`);
+    return r;
+  }
+  needPlans(hostId) { this.snapGuard(hostId); if (!this.snapPlansActive(hostId)) throw new Error('Pläne gelten auf diesem Host erst nach „Skript aktualisieren“ (Reiter „Hosts einrichten“) und wenn das Tool die Snapshots auslöst.'); }
+  /** Von Hand: jeden Plan einmal mit seiner feinsten Stufe laufen lassen. */
+  async runAllSnapPlans(hostId) {
+    this.needPlans(hostId);
+    const as = this.db.getAutosnap(hostId), groups = this.snapGroups(hostId);
+    if (as.known && !as.enabled) throw new Error('Die Snapshots sind auf diesem Host ausgeschaltet.');
+    if (as.pauseDay != null && this.now().getDay() === as.pauseDay) throw new Error('Heute ist Pausentag, es werden keine Snapshots angelegt.');
+    if (!groups.length) throw new Error('Auf diesem Host hat kein Gast einen Plan.');
+    const errors = [];
+    for (const g of groups) { const r = await this.runSnapPlan(hostId, g, LABELS.find((l) => g.levels[l].on), { manual: true }); if (!r.ok) errors.push(`${g.name}: ${r.text || `Code ${r.code}`}`); }
+    if (errors.length) throw new Error(errors.join(' · '));
+  }
+
+  /** Plan anlegen (ohne id) oder ändern. */
+  saveSnapPlan({ id, name, levels } = {}) {
+    const all = this.snapPlans(), clean = String(name ?? '').trim();
+    if (!clean || clean.length > 40) throw new Error('Name: 1 bis 40 Zeichen');
+    const old = id ? all.plans.find((p) => p.id === id) : null;
+    if (id && !old) throw new Error('Diesen Plan gibt es nicht mehr');
+    if (all.plans.some((p) => p !== old && p.name.toLowerCase() === clean.toLowerCase())) throw new Error(`Einen Plan „${clean}“ gibt es schon`);
+    if (!old && all.plans.length >= 20) throw new Error('Mehr als 20 Pläne sind nicht möglich');
+    const lv = cleanLevels(levels);
+    if (old) Object.assign(old, { name: clean, levels: lv });
+    else { all.seq = (all.seq ?? 0) + 1; all.plans.push({ id: `p${all.seq}`, name: clean, levels: lv }); } // fortlaufend: eine gelöschte Kennung kommt nicht wieder
+    this.db.setSetting('snapplans', JSON.stringify(all));
+    this.event(null, null, `Snapshot-Plan „${clean}“ ${old ? 'geändert' : 'angelegt'}`);
+  }
+  setStandardPlan(id) {
+    const all = this.snapPlans(), p = all.plans.find((x) => x.id === id);
+    if (!p) throw new Error('Diesen Plan gibt es nicht mehr');
+    this.db.setSetting('snapplans', JSON.stringify({ ...all, standard: id }));
+    this.event(null, null, `Snapshot-Plan „${p.name}“ ist jetzt der Standard`);
+  }
+  /** Plan löschen. Den Standard-Plan und Pläne, die noch Gästen zugewiesen sind, nicht: Sonst wechselten Gäste still auf einen anderen Plan. */
+  deleteSnapPlan(id) {
+    const all = this.snapPlans(), p = all.plans.find((x) => x.id === id);
+    if (!p) throw new Error('Diesen Plan gibt es nicht mehr');
+    if (all.standard === id) throw new Error('Der Standard-Plan lässt sich nicht löschen. Mach zuerst einen anderen Plan zum Standard.');
+    const used = this.hosts.flatMap((h) => { const a = this.snapAssign(h.id); return this.db.guestsOf(h.id).filter((g) => a[g.vmid]?.plan === id).map((g) => `${g.vmid} ${g.name}`); });
+    if (used.length) throw new Error(`„${p.name}“ ist noch zugewiesen: ${used.join(', ')}. Gib diesen Gästen zuerst einen anderen Plan.`);
+    this.db.setSetting('snapplans', JSON.stringify({ ...all, plans: all.plans.filter((x) => x !== p) }));
+    this.event(null, null, `Snapshot-Plan „${p.name}“ gelöscht`);
+  }
+  /** Gästen einen Plan geben. value wie in guestPlan; levels nur bei 'own'. */
+  assignSnapPlan(hostId, vmids, value, levels) {
+    this.needPlans(hostId);
+    const guests = this.db.guestsOf(hostId), ids = [...new Set(Array.isArray(vmids) ? vmids : [])];
+    if (!ids.length || !ids.every((id) => guests.some((g) => g.vmid === id))) throw new Error('Unbekannter Gast. Bitte neu laden.');
+    const plan = this.snapPlans().plans.find((p) => p.id === value);
+    if (!plan && !['standard', 'none', 'own'].includes(value)) throw new Error('Diesen Plan gibt es nicht mehr');
+    const entry = { plan: value, since: this.now().getTime(), ...(value === 'own' ? { levels: cleanLevels(levels) } : {}) };
+    this.db.setSetting(`snapassign:${hostId}`, JSON.stringify({ ...this.snapAssign(hostId), ...Object.fromEntries(ids.map((id) => [id, entry])) }));
+    this.event(hostId, null, `Snapshot-Plan „${plan?.name ?? { standard: 'Standard', none: 'Kein Snapshot', own: 'Eigener Plan' }[value]}“ für ${ids.join(', ')}`);
+  }
+
+  /** Snapshots von autosnap, deren Stufe im Plan des Gastes nicht (mehr) vorkommt: Die räumt kein Lauf mehr weg. */
+  snapLeftovers(hostId) {
+    if (!this.snapPlansActive(hostId)) return [];
+    const o = { plans: this.snapPlans(), assign: this.snapAssign(hostId), as: this.db.getAutosnap(hostId) }, snaps = this.db.snapsOf(hostId);
+    return this.db.guestsOf(hostId).filter((g) => !g.template).map((g) => {
+      const lv = this.guestPlan(hostId, g, o).levels;
+      return { vmid: g.vmid, type: g.type, name: g.name, snaps: snaps.filter((s) => s.vmid === g.vmid && LABELS.includes(s.label) && !lv?.[s.label].on).map((s) => ({ name: s.name, label: s.label, ts: s.ts })) };
+    }).filter((x) => x.snaps.length);
+  }
+  /** Übrige Snapshots dieser Gäste löschen. names: nur, was der Benutzer gesehen und bestätigt hat. */
+  async deleteLeftovers(hostId, items) {
+    this.needPlans(hostId);
+    const known = new Map(this.snapLeftovers(hostId).map((x) => [x.vmid, x]));
+    if (!Array.isArray(items) || !items.length || !items.every((it) => Array.isArray(it?.names) && it.names.length && it.names.every((n) => known.get(it.vmid)?.snaps.some((s) => s.name === n)))) throw new Error('Die Liste hat sich geändert. Bitte neu laden und noch einmal auswählen.');
+    const errors = []; let deleted = 0;
+    for (const it of items) {
+      const g = known.get(it.vmid), names = [...new Set(it.names)];
+      try { await this.client(hostId).snapDelete(g.type, g.vmid, names); deleted += names.length; this.event(hostId, null, `${names.length} ${names.length === 1 ? 'Snapshot' : 'Snapshots'} von ${g.vmid} ${g.name} gelöscht (Stufe nicht mehr im Plan)`); }
+      catch (e) { errors.push(`${g.vmid} ${g.name}: ${e.message}`); }
+    }
+    await this.pollBackups(hostId, this.client(hostId), this.now(), true).catch(() => {});
+    if (errors.length) throw new Error(`Nicht alles gelöscht: ${errors.join(' · ')}`);
+    return deleted;
+  }
+
   async snapDryRun(hostId, label) { this.snapGuard(hostId); return this.client(hostId).snapDryRun(label); }
   /** Stromsparen: Aktionen über das Prüfskript (Recht „energie“). Danach wird die Bestandsaufnahme neu gelesen. */
   async energyAction(hostId, action, arg) {

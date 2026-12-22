@@ -113,6 +113,16 @@ export function createApp({ db, engine, auth, allowPublic = false, provisioner =
       return send(res, 200, engine.pollingSettings());
     }
     if (route === 'GET /api/backups') return send(res, 200, backupOverview(engine));
+    if (route === 'POST /api/snapplans') {
+      const b = await readBody(req);
+      try {
+        if (b.action === 'save') engine.saveSnapPlan(b.plan ?? {});
+        else if (b.action === 'delete') engine.deleteSnapPlan(b.id);
+        else if (b.action === 'standard') engine.setStandardPlan(b.id);
+        else throw new Error('Unbekannte Aktion');
+      } catch (e) { return send(res, 400, { error: e.message }); }
+      return send(res, 200, { ok: true });
+    }
     if (route === 'POST /api/backups/control') {
       const b = await readBody(req);
       try {
@@ -170,6 +180,9 @@ export function createApp({ db, engine, auth, allowPublic = false, provisioner =
         if (b.action === 'mode') { if (b.mode !== 'tool') throw new Error('Ungültiger Modus'); await engine.setSnapMode(hostId, 'tool'); }
         else if (b.action === 'switch') await engine.setSnapSwitch(hostId, !!b.on);
         else if (b.action === 'plan') await engine.setSnapPlan(hostId, { plan: b.plan, keep: b.keep, pauseDay: 'pauseDay' in b ? b.pauseDay : undefined });
+        else if (b.action === 'assign') { engine.assignSnapPlan(hostId, b.vmids, b.plan, b.levels); return send(res, 200, { ok: true, leftovers: engine.snapLeftovers(hostId).filter((x) => b.vmids.includes(x.vmid)) }); }
+        else if (b.action === 'run-plans') await engine.runAllSnapPlans(hostId);
+        else if (b.action === 'leftovers-delete') return send(res, 200, { ok: true, deleted: await engine.deleteLeftovers(hostId, b.items) });
         else if (b.action === 'orphans-scan') { const r = await engine.readOrphans(hostId); if (r.error) throw new Error(r.error); }
         else if (b.action === 'orphans-delete') return send(res, 200, { ok: true, deleted: await engine.deleteOrphans(hostId, b.items) });
         else if (b.action === 'orphan-disk-delete') await engine.deleteOrphanDisk(hostId, b.dataset, b.vmid);

@@ -352,3 +352,11 @@ button.summary-go:hover { border-color: var(--accent); background: var(--panel2)
 .hostpage > aside { position: sticky; top: 166px; align-self: start; }
 .hostnav { position: static; max-height: calc(100vh - 184px); }
 [id] { scroll-margin-top: 175px; }
+
+/* ---- Snapshot-Pläne ---- */
+.plan-grid { display: grid; gap: 12px; grid-template-columns: repeat(auto-fill, minmax(min(100%, 300px), 1fr)); }
+.plan-bar { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; background: var(--panel2); border: 1px solid var(--accent); border-radius: 8px; padding: 8px 12px; margin: 12px 0 8px; }
+.plan-table td { vertical-align: middle; }
+.plan-level { display: grid; grid-template-columns: 130px 1fr auto; gap: 8px 14px; align-items: center; padding: 10px 0; border-bottom: 1px solid var(--line); }
+.plan-when { border: 0; margin: 0; padding: 0; min-width: 0; } .plan-when:disabled { opacity: .45; }
+@media (max-width: 600px) { .plan-level { grid-template-columns: 1fr; } }

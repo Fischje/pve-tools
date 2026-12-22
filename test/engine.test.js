@@ -180,6 +180,7 @@ const calls = (world, id) => world.state.get(id).snapCalls ?? [];
 
 test('Snapshots durch das Tool: standardmäßig bleibt es beim Cron, nach der Übernahme löst das Tool aus (nur einmal je Slot)', async () => {
   const { engine, world, advance } = setup();
+  world.state.get('pve').wrapper = 2; // Host vor den Plänen: gemeinsame Planung
   await engine.pollHost('pve');
   assert.deepEqual(engine.hostRights('pve'), ['snapshots', 'snapshots-loeschen', 'platten-loeschen', 'backup-starten']);
   await engine.tickHost('pve');
@@ -214,6 +215,7 @@ test('Snapshots: ohne freigegebenes Recht keine Übernahme; Montag (Pausentag) w
 
 test('Snapshots: Fehlschlag wird gemerkt und erst nach 15 Minuten wiederholt', async () => {
   const { engine, world, advance } = setup();
+  world.state.get('pve').wrapper = 2; // Host vor den Plänen: gemeinsame Planung
   await engine.pollHost('pve');
   await engine.setSnapMode('pve', 'tool');
   world.state.get('pve').snapFail = true;
@@ -260,6 +262,7 @@ test('Snapshot-Planung: Zeitpunkte im Tool, Aufbewahrung und Pausentag über den
 
 test('Snapshot-Planung: neue Zeitpunkte bestimmen, wann das Tool auslöst', async () => {
   const { engine, world, advance } = setup(new Date(2026, 10, 3, 9, 28)); // Dienstag 09:28
+  world.state.get('pve').wrapper = 2; // Host vor den Plänen: gemeinsame Planung
   await engine.pollHost('pve');
   await engine.setSnapPlan('pve', { plan: { hourlyMinute: 30 } });
   await engine.setSnapMode('pve', 'tool');
@@ -268,4 +271,74 @@ test('Snapshot-Planung: neue Zeitpunkte bestimmen, wann das Tool auslöst', asyn
   assert.equal(world.state.get('pve').snapCalls.filter((c) => c === 'snap-run hourly').length, 0, '09:28 ist vor 09:30: der letzte Slot (08:30) liegt über 55 Minuten zurück');
   advance(4); await engine.pollHost('pve'); await engine.tickHost('pve'); // 09:32
   assert.equal(world.state.get('pve').snapCalls.filter((c) => c === 'snap-run hourly').length, 1);
+});
+
+const planCalls = (world, id = 'pve') => calls(world, id).filter((c) => c.startsWith('snap-plan')).map((c) => c.split(' '));
+
+test('Snapshot-Pläne: jeder Plan läuft zu seiner Zeit nur für seine Gäste, neue Gäste bekommen den Standard', async () => {
+  const { engine, world, advance } = setup(new Date(2026, 10, 4, 9, 0)); // Mittwoch
+  await engine.pollHost('pve', { force: true });
+  await engine.setSnapMode('pve', 'tool');
+  engine.assignSnapPlan('pve', [112, 113], 'normal');
+  engine.assignSnapPlan('pve', [118], 'none');
+  const own = structuredClone(engine.snapPlans().plans[0].levels);
+  Object.assign(own.hourly, { every: 6, keep: 12 }); own.daily.on = false; own.weekly.on = false;
+  engine.assignSnapPlan('pve', [119], 'own', own);
+  engine.assignSnapPlan('pve', [166], 'sparsam'); // ohne Tag: durch die Zuweisung trotzdem dabei
+  advance(10); await engine.tickSnapshots('pve');
+  const first = planCalls(world);
+  const of = (label, id) => first.filter((c) => c[1] === label && c[3].split(',').includes(String(id)));
+  assert.deepEqual([of('hourly', 109).length, of('daily', 109).length, of('weekly', 109).length, of('monthly', 109).length], [1, 1, 1, 0]);
+  assert.deepEqual([of('hourly', 112).length, of('daily', 112).length, of('weekly', 112).length], [0, 1, 1]);
+  assert.deepEqual(of('hourly', 119).map((c) => c[2]), ['12'], 'eigene Aufbewahrung');
+  assert.equal(first.some((c) => c[3].split(',').includes('118')), false, 'Kein Snapshot');
+  assert.equal(first.some((c) => c[3].split(',').includes('141')), false, 'ohne Tag und ohne Zuweisung');
+  assert.equal(of('weekly', 166).length, 1);
+  assert.equal(calls(world, 'pve').some((c) => c.startsWith('snap-run')), false, 'kein gemeinsamer Lauf mehr');
+
+  world.state.get('pve').snapCalls.length = 0;
+  await engine.tickSnapshots('pve');
+  assert.deepEqual(planCalls(world), [], 'im selben Zeitpunkt nicht noch einmal');
+  advance(60); await engine.tickSnapshots('pve');
+  assert.deepEqual(planCalls(world).map((c) => [c[1], c[3].includes('109'), c[3].includes('119')]), [['hourly', true, false]], 'nur Intensiv; „alle 6 Stunden“ wartet');
+});
+
+test('Snapshot-Pläne: Hosts mit altem Skript laufen mit der gemeinsamen Planung weiter', async () => {
+  const { engine, world, advance } = setup(new Date(2026, 10, 4, 9, 0));
+  world.state.get('pve').wrapper = 2;
+  await engine.pollHost('pve', { force: true });
+  await engine.setSnapMode('pve', 'tool');
+  assert.equal(engine.snapPlansActive('pve'), false);
+  assert.throws(() => engine.assignSnapPlan('pve', [112], 'normal'), /Skript aktualisieren/);
+  advance(10); await engine.tickSnapshots('pve');
+  assert.deepEqual(planCalls(world), []);
+  assert.ok(calls(world, 'pve').includes('snap-run hourly'));
+  // Nach „Skript aktualisieren“ übernimmt der Standard-Plan; die Wochensicherung von eben zählt weiter
+  world.state.get('pve').wrapper = 3;
+  await engine.pollHost('pve', { force: true });
+  world.state.get('pve').snapCalls.length = 0;
+  await engine.tickSnapshots('pve');
+  assert.deepEqual(planCalls(world).map((c) => c[1]), ['daily']);
+});
+
+test('Snapshot-Pläne: bearbeiten, Standard wechseln, löschen; Kennungen werden nicht wiederverwendet', async () => {
+  const { engine } = setup(new Date(2026, 10, 4, 9, 0));
+  await engine.pollHost('pve', { force: true });
+  await engine.setSnapMode('pve', 'tool');
+  const lv = engine.snapPlans().plans[1].levels;
+  engine.saveSnapPlan({ name: 'Test', levels: lv });
+  const id = engine.snapPlans().plans.at(-1).id;
+  engine.assignSnapPlan('pve', [112], id);
+  assert.throws(() => engine.deleteSnapPlan(id), /noch zugewiesen: 112/);
+  engine.assignSnapPlan('pve', [112], 'standard');
+  engine.deleteSnapPlan(id);
+  engine.saveSnapPlan({ name: 'Test', levels: lv });
+  assert.notEqual(engine.snapPlans().plans.at(-1).id, id);
+  engine.setStandardPlan('sparsam');
+  const g = engine.db.guestsOf('pve').find((x) => x.vmid === 112);
+  assert.equal(engine.guestPlan('pve', g).name, 'Sparsam');
+  assert.equal(engine.guestPlan('pve', { ...g, type: 'qemu' }).levels, null, 'VMs auf einem Host mit „nur laufende Container“ kommen nicht ungefragt dazu');
+  engine.deleteSnapPlan('intensiv');
+  assert.throws(() => engine.deleteSnapPlan('sparsam'), /Standard/);
+  assert.throws(() => engine.saveSnapPlan({ name: 'Leer', levels: { ...lv, daily: { ...lv.daily, on: false }, weekly: { ...lv.weekly, on: false } } }), /Mindestens eine Stufe/);
 });

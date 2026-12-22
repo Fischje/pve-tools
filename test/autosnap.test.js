@@ -48,7 +48,7 @@ test('Wrapper: Pausentag, FORCE und Hauptschalter', () => {
   reset(); writeFileSync(P('disabled'), '');
   wrap('hourly', { FORCE: '1' }); assert.deepEqual(calls(), [], 'Hauptschalter gilt auch mit FORCE');
   const d = wrap('hourly', { DRYRUN: '1' });
-  assert.match(d.stdout, /autosnap-run v2, Bezeichnung hourly, Aufbewahrung 8/);
+  assert.match(d.stdout, /autosnap-run v3, Bezeichnung hourly, Aufbewahrung 8/);
   assert.match(calls()[0], /--dryrun$/);
   reset(); writeFileSync(P('conf'), 'PAUSE_DAY=3\n');
   wrap('hourly', { FAKE_U: '3' }); assert.deepEqual(calls(), [], 'Pausentag aus der Konfiguration');
@@ -88,7 +88,7 @@ test('Prüfskript: snap-run, snap-dryrun, snap-switch, snap-cron', () => {
   assert.match(calls()[0], /--label hourly/);
   reset(); writeFileSync(P('rechte'), 'snapshots\n');
   gate('snap-run monthly force', { FAKE_D: '15' }); assert.match(calls()[0], /--label monthly/, 'force umgeht das Datumsfenster');
-  assert.match(gate('snap-dryrun weekly').out, /autosnap-run v2/);
+  assert.match(gate('snap-dryrun weekly').out, /autosnap-run v3/);
   assert.equal(gate('snap-run daily').code, 64);
   assert.equal(gate('snap-run hourly extra').code, 64);
   assert.equal(gate('snap-switch off').out, 'schalter: aus'); assert.ok(existsSync(P('disabled')));
@@ -101,6 +101,33 @@ test('Prüfskript: snap-run, snap-dryrun, snap-switch, snap-cron', () => {
   // alter Wrapper ohne v2-Kennung: Probelauf wird abgelehnt
   writeFileSync(P('autosnap-run'), '#!/bin/bash\necho alt\n'); chmodSync(P('autosnap-run'), 0o755);
   assert.match(gate('snap-dryrun hourly').err, /verwaltete Version/);
+});
+
+test('Pläne: Lauf nur für die genannten Gäste mit eigener Aufbewahrung, auch VMs; unbekannte und gestoppte bleiben draußen', () => {
+  writeFileSync(P('autosnap-run'), sub(readFileSync('host-setup/autosnap-run', 'utf8'))); // der Test davor legt einen alten Wrapper ab
+  script('qm', 'if [ "$1" = list ]; then printf "      VMID NAME                 STATUS     MEM(MB)    BOOTDISK(GB) PID\\n       201 vm-a                 running    2048  32.00 1\\n       202 vm-b                 stopped    2048  32.00 0\\n"; else echo "qm $*" >> "$CALLS"; [ "$3" != autodaily2 ]; fi');
+  reset(); writeFileSync(P('rechte'), 'snapshots\n');
+  assert.equal(gate('snap-plan daily 7 109,113,112,201,202,999').code, 0);
+  assert.deepEqual(calls(), ['--autosnap --vmid 109 112 113 201 202 --label daily --keep 7 --check-free-space --mute'], 'ohne den Tag zu prüfen, 999 gibt es nicht');
+  reset(); writeFileSync(P('rechte'), 'snapshots\n'); writeFileSync(P('conf'), 'ONLY_RUNNING=1\nMONTHLY_DAY=1\n');
+  gate('snap-plan monthly 3 109,112,201,202', { FAKE_D: '15' });
+  assert.deepEqual(calls(), ['--autosnap --vmid 109 201 --label monthly --keep 3 --check-free-space --mute'], 'nur laufende, ohne Datumsfenster');
+  reset(); writeFileSync(P('rechte'), 'snapshots\n');
+  assert.equal(gate('snap-plan daily 7 999').code, 0); assert.deepEqual(calls(), []);
+  gate('snap-plan daily 7 109', { FAKE_U: '1' }); assert.deepEqual(calls(), [], 'Pausentag');
+  for (const c of ['snap-plan daily 0 109', 'snap-plan daily 100 109', 'snap-plan minute 7 109', 'snap-plan daily 7', 'snap-plan daily 7 all', 'snap-plan daily 7 109, 110', 'snap-plan daily 7 109,--force']) assert.equal(gate(c).code, 64, c);
+  assert.equal(spawnSync('bash', [P('autosnap-run'), 'daily', '7'], { env: base }).status, 2, 'ohne Gäste kein Lauf für alle');
+});
+
+test('Pläne: Snapshots löschen nur mit Namen von autosnap', () => {
+  reset(); writeFileSync(P('rechte'), 'snapshots\n');
+  assert.equal(gate('snap-loeschen qemu 201 autohourly261104090501,auto_daily_261104_031501').code, 0);
+  assert.deepEqual(calls(), ['qm delsnapshot 201 autohourly261104090501', 'qm delsnapshot 201 auto_daily_261104_031501']);
+  const r = gate('snap-loeschen qemu 201 autodaily2,autodaily3');
+  assert.equal(r.code, 1); assert.match(r.err, /nicht gelöscht: autodaily2/);
+  assert.equal(calls().at(-1), 'qm delsnapshot 201 autodaily3', 'die übrigen werden trotzdem gelöscht');
+  for (const c of ['snap-loeschen qemu 201 vor-update', 'snap-loeschen qemu 201 autodaily1,vor-update', 'snap-loeschen qemu 201 autodaily', 'snap-loeschen pve 201 autodaily1', 'snap-loeschen lxc 201 --force', 'snap-loeschen lxc 201']) assert.equal(gate(c).code, 64, c);
+  reset(); assert.match(gate('snap-loeschen qemu 201 autodaily1').err, /nicht freigegeben/);
 });
 
 test('Einrichten: Werte des alten Wrappers werden in /etc/autosnap.conf übernommen, der alte Wrapper bleibt als Sicherung', () => {
@@ -120,7 +147,7 @@ test('Einrichten: Werte des alten Wrappers werden in /etc/autosnap.conf übernom
     const r = spawnSync('bash', ['-c', `set -euo pipefail; HIER=${H}; ZIEL=${P('ziel')}; ${block}`], { env: { ...base, DISKMON_RECHTE: 'snapshots' }, encoding: 'utf8' });
     assert.equal(r.status, 0, `${name}: ${r.stderr}`);
     assert.equal(readFileSync(P('conf'), 'utf8'), expect, name);
-    assert.match(readFileSync(P('autosnap-run'), 'utf8'), /^# autosnap-run v2/m);
+    assert.match(readFileSync(P('autosnap-run'), 'utf8'), /^# autosnap-run v3/m);
     assert.ok(readdirSync(T).some((f) => f.startsWith('autosnap-run.vorher-')), `${name}: Sicherung des alten Wrappers`);
     // zweiter Lauf: kein weiteres Backup des schon verwalteten Wrappers, Konfiguration bleibt
     writeFileSync(P('conf'), 'KEEP_HOURLY=20\n');

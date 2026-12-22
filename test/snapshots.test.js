@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { lastSlots, dueSnapshots, nextSlots } from '../src/snapshots.js';
+import { lastSlots, dueSnapshots, nextSlots, lastSlot, nextSlot, dueLevels, defaultPlans } from '../src/snapshots.js';
 
 const d = (y, mo, da, h = 0, mi = 0) => new Date(y, mo - 1, da, h, mi, 0);
 
@@ -54,4 +54,24 @@ test('Pausentag: kein Lauf fällig, Anzeige „nächster stündlicher“ erst am
   assert.deepEqual(nextSlots(d(2026, 11, 22, 23, 30), 1).hourly, d(2026, 11, 24, 0, 5)); // Sonntagabend: Montag fällt ganz aus
   assert.deepEqual(nextSlots(d(2026, 11, 24, 9, 30), 1).hourly, d(2026, 11, 24, 10, 5)); // Dienstag normal
   assert.deepEqual(nextSlots(mo, null).hourly, d(2026, 11, 23, 12, 5)); // ohne Pausentag normal
+});
+
+test('Stufen: täglich entfällt am Pausentag, alle n Stunden, wöchentlich am Folgetag', () => {
+  const daily = { on: true, time: '03:15', keep: 7 }, h6 = { on: true, every: 6, minute: 5, keep: 8 };
+  assert.deepEqual(lastSlot('daily', daily, d(2026, 11, 4, 9, 0), 1), d(2026, 11, 4, 3, 15));
+  assert.deepEqual(lastSlot('daily', daily, d(2026, 11, 4, 2, 0), 1), d(2026, 11, 3, 3, 15));
+  assert.deepEqual(lastSlot('daily', daily, d(2026, 11, 3, 1, 0), 1), d(2026, 11, 1, 3, 15), 'Dienstag früh: nicht der ausgefallene Montag');
+  assert.deepEqual(nextSlot('daily', daily, d(2026, 11, 1, 9, 0), 1), d(2026, 11, 3, 3, 15));
+  assert.deepEqual(lastSlot('hourly', h6, d(2026, 11, 4, 14, 0)), d(2026, 11, 4, 12, 5));
+  assert.deepEqual(lastSlot('hourly', h6, d(2026, 11, 4, 0, 1)), d(2026, 11, 3, 18, 5));
+  assert.deepEqual(nextSlot('hourly', h6, d(2026, 11, 4, 19, 0)), d(2026, 11, 5, 0, 5));
+  assert.deepEqual(nextSlot('weekly', { on: true, day: 1, time: '00:25', keep: 4 }, d(2026, 11, 1, 9, 0), 1), d(2026, 11, 3, 0, 25), 'Montag ist Pausentag');
+});
+
+test('Stufen: ein verpasster täglicher Lauf wird nachgeholt, sobald der Host läuft', () => {
+  const lv = defaultPlans().plans[1].levels, ts = (...a) => ({ ts: d(...a).getTime(), ok: true });
+  const last = { daily: ts(2026, 11, 3, 8, 40), weekly: ts(2026, 11, 1, 8, 40) };
+  assert.deepEqual(dueLevels(d(2026, 11, 4, 8, 30), lv, { pauseDay: 1, last, uptimeSec: 300 }), [], 'gerade erst hochgefahren');
+  assert.deepEqual(dueLevels(d(2026, 11, 4, 8, 45), lv, { pauseDay: 1, last, uptimeSec: 1200 }), ['daily']);
+  assert.deepEqual(dueLevels(d(2026, 11, 4, 9, 45), lv, { pauseDay: 1, last: { ...last, daily: ts(2026, 11, 4, 8, 45) }, uptimeSec: 4800 }), []);
 });

@@ -50,7 +50,7 @@ npm run demo        # Demo mit simulierten Hosts
 | `src/energy.js` | Bereich „Energie“: Bestandsaufnahme (C-States, ASPM, CPU-Regelung) und Hinweise |
 | `host-setup/pvetools-aspm` | Schaltet ASPM für PCIe-Geräte ein (nach dem Vorbild von AutoASPM), mit Ausnahmeliste |
 | `src/orchestrator.js` | Backup-Lauf durch das Tool: Boot erkennen, Hosts nacheinander sichern, über die Aufgabenliste warten, PBS bei Erfolg herunterfahren |
-| `src/snapshots.js` | Zeitplan der Snapshots, die das Tool auslöst (fällig, nachholen, Pausentag) |
+| `src/snapshots.js` | Snapshot-Pläne und Zeitplan der Snapshots, die das Tool auslöst (Stufen, fällig, nachholen, Pausentag) |
 | `src/backups.js` | Auswertung von Gästen, Snapshots, vzdump-Läufen und proxmox-autosnap |
 | `src/smtp.js`, `src/notify.js` | Mailversand und die Regeln, wann eine Mail kommt |
 | `src/provision.js` | Einrichtung eines Hosts aus der Oberfläche (Fingerabdruck, Passwort einmalig, Prüfung) |

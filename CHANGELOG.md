@@ -3,6 +3,14 @@
 Neueste Version oben. Die Oberfläche liest die Versionsnummer und die letzten Einträge aus dieser Datei.
 Bei jeder Auslieferung die dritte Stelle hochzählen und hier einen Eintrag ergänzen (siehe `CLAUDE.md`).
 
+## 0.6.26 – 2026-12-22
+- Backups & Snapshots, Reiter „Snapshots“: Neu sind Snapshot-Pläne. Ein Plan hat vier Stufen (stündlich, täglich, wöchentlich, monatlich). Jede schaltest du einzeln ein und legst fest, wann sie läuft und wie viele Snapshots bleiben. Stündlich geht auch als „alle 2, 3, 4, 6, 8 oder 12 Stunden“.
+- Zum Start gibt es drei Pläne: „Intensiv“ (stündlich, täglich, wöchentlich), „Normal“ (täglich, wöchentlich) und „Sparsam“ (nur wöchentlich). Du kannst sie ändern, umbenennen und eigene anlegen. Sie gelten für alle Hosts.
+- „Intensiv“ ist der Standard für alle Gäste mit dem Tag „autosnap“. In der Gästeliste gibst du einzelnen oder mehreren Gästen zugleich einen anderen Plan, einen eigenen oder „Kein Snapshot“. Das geht auch für Gäste ohne den Tag und für VMs.
+- Hat der neue Plan eines Gastes eine Stufe nicht mehr, fragt das Tool, ob es deren Snapshots löschen soll. Was übrig bleibt, steht unter „Übrige Snapshots“. In „Intensiv“ ist monatlich aus, deshalb stehen dort anfangs die bisherigen monatlichen Snapshots.
+- Verpasste tägliche Läufe holt das Tool nach, sobald der Host läuft. Der Pausentag gilt weiter je Host für alle Pläne.
+- Auf den Hosts ist „Skript aktualisieren“ nötig (Reiter „Hosts einrichten“, der Haken „Snapshots auslösen erlauben“ muss gesetzt bleiben). Bis dahin läuft dort die bisherige Planung weiter.
+
 ## 0.6.25 – 2026-12-22
 - Der Hintergrund bewegt sich deutlich langsamer und ist noch dunkler, fast schwarz. Das Gitter leuchtet etwas schwächer.
 

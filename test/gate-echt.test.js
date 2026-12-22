@@ -225,3 +225,17 @@ test('Platte mit RAIDs des Gastes, die der Host eingebunden hat: nur eigene, unb
   aufbau(); await client.deleteOrphanDisk(ds);
   assert.deepEqual(log().filter((l) => /^(mdadm|zfs destroy)/.test(l)).slice(-3), ['mdadm --stop /dev/md126', 'mdadm --stop /dev/md127', `zfs destroy -r ${ds}`]);
 });
+
+test('Snapshot-Pläne über das echte Prüfskript: Befehle des Tools kommen an, ein zu alter Wrapper wird abgelehnt', async () => {
+  writeFileSync(P('rechte'), 'snapshots\n');
+  const old = await client.snapPlan('daily', 7, [109, 112]);
+  assert.equal(old.ok, false); assert.match(old.text, /zu alt für Pläne/);
+  writeFileSync(P('autosnap-run'), `#!/usr/bin/env bash\n# autosnap-run v3\necho "autosnap-run $*" >> "${P('aufrufe.log')}"\n`);
+  const ids = Array.from({ length: 70 }, (_, i) => 100 + i);
+  assert.equal((await client.snapPlan('daily', 7, ids)).ok, true);
+  assert.deepEqual(log().slice(-2), [`autosnap-run daily 7 ${ids.slice(0, 64).join(',')}`, `autosnap-run daily 7 ${ids.slice(64).join(',')}`]);
+  fake('pct', `echo "pct $*" >> "${P('aufrufe.log')}"`);
+  await client.snapDelete('lxc', 109, ['autohourly261104090501', 'automonthly261101004501']);
+  assert.deepEqual(log().slice(-2), ['pct delsnapshot 109 autohourly261104090501', 'pct delsnapshot 109 automonthly261101004501']);
+  await assert.rejects(() => client.snapDelete('lxc', 109, ['vor-update']), /nur Snapshots von autosnap/);
+});

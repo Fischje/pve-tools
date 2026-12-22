@@ -1,6 +1,7 @@
 // Backups und Snapshots: Zustand von proxmox-autosnap, Snapshot-Stand je Gast, Backup-Läufe mit Ergebnis je Gast.
 // Aufgeteilt in Unterreiter: Überblick, Backup-Lauf (Steuerung durch das Tool), Snapshots (je Host), Gäste und Backup-Läufe (je Host).
 import { h, fmtDT, fmtDate, fmtMin, pill, fact, ctx, ui, fold, subTabs, hostSwitch, kpiBox } from './dom.js';
+import { plansCard, assignCard, leftoversCard, LEVELS } from './snapplans-view.js';
 
 const WD = ['Sonntag', 'Montag', 'Dienstag', 'Mittwoch', 'Donnerstag', 'Freitag', 'Samstag'];
 const RES = { ok: ['ok', 'in Ordnung'], failed: ['critical', 'fehlgeschlagen'], interrupted: ['watch', 'unterbrochen'] };
@@ -44,13 +45,13 @@ function runBoxes(host, now) {
 }
 
 function autosnapBox(host) {
-  const as = host.autosnap;
+  const as = host.autosnap, plans = host.snapControl?.plansActive;
   if (!as) return null;
   return h('div', { class: 'finding ' + (as.enabled ? 'ok' : 'watch') },
     h('b', {}, `Snapshots: ${as.known ? (as.enabled ? 'eingeschaltet' : 'AUSGESCHALTET') : 'autosnap-run nicht gefunden'}`),
     as.known ? h('div', {}, [
-      as.keep && Object.keys(as.keep).length ? `Aufbewahrung: stündlich ${as.keep.hourly ?? '?'}, wöchentlich ${as.keep.weekly ?? '?'}, monatlich ${as.keep.monthly ?? '?'}. ` : '',
-      as.pauseDay != null ? `Pausentag: ${WD[as.pauseDay % 7]}${as.pauseToday ? ' (heute, es werden keine Snapshots angelegt)' : ''}. ` : 'Kein Pausentag. ', `Auswahl: Gäste mit dem Tag „${as.tag}“${as.onlyRunning ? ', nur laufende' : ''}. `,
+      !plans && as.keep && Object.keys(as.keep).length ? `Aufbewahrung: stündlich ${as.keep.hourly ?? '?'}, wöchentlich ${as.keep.weekly ?? '?'}, monatlich ${as.keep.monthly ?? '?'}. ` : '',
+      as.pauseDay != null ? `Pausentag: ${WD[as.pauseDay % 7]}${as.pauseToday ? ' (heute, es werden keine Snapshots angelegt)' : ''}. ` : 'Kein Pausentag. ', plans ? (as.onlyRunning ? 'Gestoppte Gäste werden übersprungen. ' : '') : `Auswahl: Gäste mit dem Tag „${as.tag}“${as.onlyRunning ? ', nur laufende' : ''}. `,
       as.cron.length ? `Zeitplan des Crons: ${as.cron.map((c) => c.text).join('; ')}.` : ''].join('')) : h('div', { class: 'sub' }, 'Auf diesem Host wurde /usr/local/sbin/autosnap-run nicht gefunden.'));
 }
 
@@ -63,13 +64,17 @@ function snapControlBox(host, data) {
   if (!sc.allowed) return h('div', { class: 'finding info' }, h('b', {}, 'Auslösen durch das Tool: noch nicht freigegeben'),
     h('div', { class: 'sub' }, 'Heute löst der Cron auf dem Host die Snapshots aus. Soll das Tool das übernehmen, gib im Reiter „Hosts einrichten“ bei „Skript aktualisieren“ das Recht „Snapshots auslösen“ frei (mit dem root-Passwort).'),
     hostObj ? h('div', { class: 'actions' }, h('button', { onclick: () => ctx.openUpdate(hostObj) }, 'Recht freigeben')) : null);
-  const failed = Object.values(sc.last).find((x) => !x.ok);
+  const failed = sc.plansActive ? sc.runs.map((r) => r.last).find((x) => x && !x.ok) : Object.values(sc.last).find((x) => !x.ok);
+  const lastText = (l) => `zuletzt ${l ? `${fmtDT(l.ts)}${l.ok ? '' : ' (Fehler)'}` : '– (noch nicht durch das Tool)'}`;
   return h('div', { class: `finding ${sc.mode === 'tool' ? 'ok' : 'info'}` },
     h('b', {}, sc.mode === 'tool' ? 'Das Tool löst die Snapshots aus (der Cron auf dem Host ist aus)' : 'Die Snapshots löst der Cron auf dem Host aus'),
     sc.cronStillActive ? h('div', { class: 'sub bad' }, 'Achtung: Laut letzter Abfrage ist auf dem Host noch ein Cron-Eintrag aktiv, es können doppelte Snapshots entstehen.') : null,
-    sc.mode === 'tool'
+    sc.plansActive
+      ? (sc.runs.length ? h('table', { class: 'mini' }, h('tbody', {}, sc.runs.map((r) => h('tr', {}, h('td', {}, r.plan), h('td', {}, SNAP_LBL[r.label]), h('td', {}, `${r.guests} ${r.guests === 1 ? 'Gast' : 'Gäste'}`), h('td', {}, lastText(r.last)), h('td', {}, `nächster ${fmtDT(r.next)}`)))))
+        : h('div', { class: 'sub' }, 'Auf diesem Host hat kein Gast einen Plan.'))
+    : sc.mode === 'tool'
       ? h('table', { class: 'mini' }, h('tbody', {}, ['hourly', 'weekly', 'monthly'].filter((k) => sc.plan[k]).map((k) => h('tr', {}, h('td', {}, LBL[k]),
-          h('td', {}, `zuletzt ${sc.last[k] ? `${fmtDT(sc.last[k].ts)}${sc.last[k].ok ? '' : ' (Fehler)'}` : '– (noch nicht durch das Tool)'}`), h('td', {}, `nächster ${fmtDT(sc.next[k])}`)))))
+          h('td', {}, lastText(sc.last[k])), h('td', {}, `nächster ${fmtDT(sc.next[k])}`)))))
       : h('div', { class: 'sub' }, 'Übernimmt das Tool, wird der Cron auf dem Host ausgeschaltet (umbenannt, nicht gelöscht). Verpasste wöchentliche und monatliche Läufe holt das Tool nach, sobald der Host läuft.'),
     failed ? h('div', { class: 'sub bad' }, `Letzter Fehler: ${failed.text}`) : null,
     h('div', { class: 'actions' },
@@ -77,7 +82,27 @@ function snapControlBox(host, data) {
       sc.mode === 'tool' ? null
         : h('button', { class: 'primary', onclick: () => { if (confirm('Das Tool löst die Snapshots künftig aus und schaltet den Cron auf dem Host aus. Fortfahren?')) post({ action: 'mode', mode: 'tool' }, 'Das Tool löst die Snapshots jetzt aus.'); } }, 'Das Tool übernimmt'),
       h('button', { onclick: () => post({ action: 'switch', on: !as.enabled }, as.enabled ? 'Snapshots ausgeschaltet.' : 'Snapshots eingeschaltet.') }, as.enabled ? 'Snapshots ausschalten' : 'Snapshots einschalten'),
-      h('button', { onclick: () => { if (confirm('Jetzt einen stündlichen Snapshot-Lauf auslösen?')) post({ action: 'run', label: 'hourly' }, 'Lauf ausgelöst.'); } }, 'Jetzt stündlichen Lauf auslösen')));
+      sc.plansActive ? h('button', { onclick: () => { if (confirm('Jetzt von jedem Gast mit einem Plan einen Snapshot machen?\n\nEr zählt zur häufigsten Stufe des Plans.')) post({ action: 'run-plans' }, 'Snapshots ausgelöst.'); } }, 'Jetzt alle Gäste sichern')
+      : h('button', { onclick: () => { if (confirm('Jetzt einen stündlichen Snapshot-Lauf auslösen?')) post({ action: 'run', label: 'hourly' }, 'Lauf ausgelöst.'); } }, 'Jetzt stündlichen Lauf auslösen')));
+}
+
+/** Mit Plänen: der Pausentag, die einzige Einstellung, die noch je Host gilt. */
+function pauseCard(host) {
+  const as = host.autosnap;
+  const s = h('select', { 'aria-label': 'Pausentag' }, [['', 'kein Pausentag'], ...WD.map((t, i) => [i, t])].map(([v, t]) => h('option', { value: v, selected: String(v) === String(as.pauseDay ?? '') }, t)));
+  const save = () => ctx.act(() => ctx.api('POST', `/api/hosts/${host.id}/snapshots`, { action: 'plan', pauseDay: s.value === '' ? null : Number(s.value) }), 'Pausentag gespeichert.');
+  return h('section', { class: 'panel' }, h('h2', {}, `Pausentag auf ${host.label}`), h('p', { class: 'sub' }, 'An diesem Tag macht kein Plan Snapshots. Tägliche entfallen, wöchentliche und monatliche laufen am Folgetag.'), h('div', { class: 'row' }, s, h('button', { onclick: save }, 'Speichern')));
+}
+
+/** Noch nicht umgestellt: sagen, was für die Pläne fehlt. Darunter bleibt die bisherige gemeinsame Planung. */
+function plansHint(host, data) {
+  const sc = host.snapControl, hostObj = data.hosts.find((x) => x.id === host.id);
+  if (!sc?.allowed || !host.autosnap?.known) return null;
+  const old = (host.gate.version ?? 1) < 19 || (host.autosnap.wrapperVersion ?? 1) < 3;
+  return h('section', { class: 'panel' }, h('h2', {}, 'Neu: Snapshot-Pläne'), h('div', { class: 'finding info' },
+    h('div', {}, 'Mit Plänen (Intensiv, Normal, Sparsam und eigene) bekommt jeder Gast seinen eigenen Zeitplan. Bis dahin gilt auf diesem Host die gemeinsame Planung weiter.'),
+    h('div', { class: 'sub' }, [old && 'Auf dem Host ist einmal „Skript aktualisieren“ nötig.', sc.mode !== 'tool' && 'Das Tool muss die Snapshots auslösen (Knopf „Das Tool übernimmt“ oben).'].filter(Boolean).join(' ')),
+    old && hostObj ? h('div', { class: 'actions' }, h('button', { class: 'primary', onclick: () => ctx.openUpdate(hostObj) }, 'Skript aktualisieren')) : null));
 }
 
 /** Planung: Zeitpunkte (gelten, wenn das Tool auslöst) und Aufbewahrung/Pausentag (stehen auf dem Host im verwalteten Wrapper). */
@@ -123,11 +148,10 @@ function planCard(host, data) {
 }
 
 function guestsTable(host, now) {
-  const as = host.autosnap, keep = as?.keep ?? {};
   if (!host.guests.length) return h('p', { class: 'sub' }, 'Keine Gäste gelesen.');
   const rows = [...host.guests].sort((a, c) => ['replace', 'watch', 'info', 'ok'].indexOf(a.level) - ['replace', 'watch', 'info', 'ok'].indexOf(c.level) || a.vmid - c.vmid).map((g) => h('tr', {},
     h('td', {}, g.vmid), h('td', {}, h('div', { class: 'model' }, g.name), h('div', { class: 'sub' }, `${g.type === 'lxc' ? 'LXC' : 'VM'} · ${g.status === 'running' ? 'läuft' : g.status === 'stopped' ? 'gestoppt' : g.status}`)),
-    h('td', {}, g.tagged ? [h('div', {}, 'Std. ', snapCell(g.snapshots.hourly, now, keep.hourly)), h('div', {}, 'Woche ', snapCell(g.snapshots.weekly, now, keep.weekly)), h('div', {}, 'Monat ', snapCell(g.snapshots.monthly, now, keep.monthly))] : h('span', { class: 'sub' }, 'kein Snapshot-Tag')),
+    h('td', {}, g.levels ? [g.plan ? h('div', { class: 'sub' }, `Plan: ${g.plan.name}`) : null, LEVELS.filter((l) => g.levels[l].on).map((l) => h('div', {}, `${{ hourly: 'Std.', daily: 'Tag', weekly: 'Woche', monthly: 'Monat' }[l]} `, snapCell(g.snapshots[l], now, g.levels[l].keep)))] : h('span', { class: 'sub' }, g.plan ? 'keine Snapshots geplant' : 'kein Snapshot-Tag')),
     h('td', {}, g.backup ? h('div', {}, resultPill(g.backup.result), h('div', { class: 'sub' }, `${ago(g.backup.at, now)}${g.backup.seconds ? ` · ${fmtMin(Math.max(1, Math.round(g.backup.seconds / 60)))}` : ''}`)) : h('span', { class: 'sub' }, '–')),
     h('td', {}, g.findings.length ? g.findings.map((f) => h('div', { class: `sub ${f.level === 'replace' ? 'bad' : ''}` }, f.text)) : h('span', { class: 'okmsg' }, '✔'))));
   return h('div', { class: 'scroll' }, h('table', {}, h('thead', {}, h('tr', {}, ['ID', 'Gast', 'Snapshots (vorhanden / vorgesehen)', 'Letztes Backup', 'Hinweise'].map((t) => h('th', {}, t)))), h('tbody', {}, rows)));
@@ -360,7 +384,7 @@ const SNAP_LBL = { hourly: 'stündlich', weekly: 'wöchentlich', monthly: 'monat
 /** Verlauf: welche Gäste bei welchem Snapshot-Lauf gesnapshottet wurden (auch Snapshots, die autosnap inzwischen wieder gelöscht hat). */
 function snapHistory(host) {
   const runs = host.snapRuns ?? [];
-  const FILTER = [['alle', 'Alle'], ['hourly', 'Stündlich'], ['weekly', 'Wöchentlich'], ['monthly', 'Monatlich'], ['hand', 'Von Hand']];
+  const FILTER = [['alle', 'Alle'], ['hourly', 'Stündlich'], ['daily', 'Täglich'], ['weekly', 'Wöchentlich'], ['monthly', 'Monatlich'], ['hand', 'Von Hand']];
   const key = 'bk-snapfilter';
   const cur = FILTER.some(([k]) => k === ui.tabs[key]) ? ui.tabs[key] : 'alle';
   const list = runs.filter((r) => cur === 'alle' || (cur === 'hand' ? !r.label : r.label === cur));
@@ -375,7 +399,7 @@ function snapHistory(host) {
           h('span', {}, `${fmtDT(r.at)} `, h('span', { class: 'pill unknown' }, r.label ? SNAP_LBL[r.label] ?? r.label : `von Hand: ${r.name}`)),
           `${r.guests.length} ${r.guests.length === 1 ? 'Gast' : 'Gäste'}: ${r.guests.map((g) => g.vmid).join(', ')}${r.missing.length ? ` · ${r.missing.length} nicht dabei` : ''}`,
           () => [h('ul', { class: 'plain' }, r.guests.map(guestLine)),
-            r.missing.length ? h('div', { class: 'sub' }, `Nicht dabei, obwohl sie den Tag „${host.autosnap?.tag ?? 'autosnap'}“ haben: ${r.missing.map((g) => `${g.vmid} ${g.name}${g.status === 'running' ? '' : ' (zurzeit aus)'}`).join(', ')}.${host.autosnap?.onlyRunning ? ' Gestoppte Gäste werden bewusst übersprungen.' : ''}`) : null],
+            r.missing.length ? h('div', { class: 'sub' }, `Nicht dabei, obwohl sie ${host.snapControl?.plansActive ? 'denselben Plan' : `den Tag „${host.autosnap?.tag ?? 'autosnap'}“`} haben: ${r.missing.map((g) => `${g.vmid} ${g.name}${g.status === 'running' ? '' : ' (zurzeit aus)'}`).join(', ')}.${host.autosnap?.onlyRunning ? ' Gestoppte Gäste werden bewusst übersprungen.' : ''}`) : null],
           { level: r.missing.length ? 'watch' : '' })));
 }
 
@@ -439,7 +463,8 @@ function snapshotsTab(b, data) {
   return hostSwitch('bk-host', hosts.map((x) => ({ id: x.id, label: x.label, level: x.supported ? (x.autosnap?.enabled ? 'ok' : 'watch') : 'unknown' })), (id) => {
     const host = b.hosts.find((x) => x.id === id);
     if (!host.supported) return unsupported(host, data);
-    return [h('section', { class: 'panel' }, h('h2', {}, `Zustand auf ${host.label}`), autosnapBox(host), snapControlBox(host, data)), orphansCard(host, data), planCard(host, data), snapHistory(host),
+    return [h('section', { class: 'panel' }, h('h2', {}, `Zustand auf ${host.label}`), autosnapBox(host), snapControlBox(host, data)),
+      host.snapControl?.plansActive ? [plansCard(b), assignCard(host, b), leftoversCard(host), pauseCard(host)] : [plansHint(host, data), planCard(host, data)], orphansCard(host, data), snapHistory(host),
       host.autosnap?.log?.length ? fold(`snaplog-${host.id}`, 'Letzte Meldungen von autosnap', `${host.autosnap.log.length} ${host.autosnap.log.length === 1 ? 'Zeile' : 'Zeilen'}`, () => h('pre', { class: 'log' }, host.autosnap.log.join('\n'))) : null];
   });
 }

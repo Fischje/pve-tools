@@ -1,5 +1,5 @@
 // Bereitet die Daten für die Oberfläche auf (Bewertung, nächste Termine, Banner, Zusammenfassung).
-import { nextSlots, planOf } from './snapshots.js';
+import { nextSlots, planOf, nextSlot, legacyLevels, maxAge, LABELS } from './snapshots.js';
 import { rateEnergy, cstateShares } from './energy.js';
 import { dailyKwh, avgWatts } from './power.js';
 import { rate, LEVEL_LABEL, LEVEL_ORDER } from './rating.js';
@@ -210,11 +210,17 @@ function backupControl(engine) {
   };
 }
 
+const ADJ = { daily: 'täglicher', weekly: 'wöchentlicher', monthly: 'monatlicher' };
+
 /** Zustand der Snapshot-Auslösung durch das Tool für die Oberfläche. */
 function snapControl(engine, hostId, as, now) {
   const ctl = engine.snapCtl(hostId), rights = engine.hostRights(hostId), last = engine.snapLast(hostId);
-  const plan = planOf(ctl.plan), next = nextSlots(new Date(now), as?.pauseDay ?? null, plan);
+  const plan = planOf(ctl.plan), plansActive = engine.snapPlansActive(hostId), pause = as?.pauseDay ?? null;
+  // Mit Plänen: ein Eintrag je Plan und Stufe, nur für Pläne, die auf diesem Host Gäste haben
+  const runs = !plansActive ? [] : engine.snapGroups(hostId).flatMap((g) => { const l = engine.groupLast(last, g.key); return LABELS.filter((k) => g.levels[k].on).map((k) => ({ key: `${g.key}:${k}`, plan: g.name, label: k, guests: g.vmids.length, last: l[k] ? { ts: iso(l[k].ts), ok: l[k].ok, text: l[k].text } : null, next: nextSlot(k, g.levels[k], new Date(now), pause) })); });
+  const next = plansActive ? Object.fromEntries(runs.map((r) => [r.key, r.next])) : nextSlots(new Date(now), pause, plan);
   return {
+    plansActive, runs: runs.map((r) => ({ ...r, next: iso(r.next) })), leftovers: engine.snapLeftovers(hostId).map((x) => ({ ...x, snaps: x.snaps.map((s) => ({ ...s, ts: iso(s.ts) })) })),
     mode: ctl.mode, allowed: rights.includes('snapshots'), rights, plan, managed: !!as?.managed,
     last: Object.fromEntries(Object.entries(last).map(([k, v]) => [k, { ts: iso(v.ts), ok: v.ok, text: v.text }])),
     next: Object.fromEntries(Object.entries(next).map(([k, v]) => [k, iso(v)])),
@@ -223,7 +229,7 @@ function snapControl(engine, hostId, as, now) {
 }
 
 export function backupOverview(engine) {
-  const now = engine.now(), t = now.getTime(), db = engine.db;
+  const now = engine.now(), t = now.getTime(), db = engine.db, snapPlans = engine.snapPlans();
   const hosts = engine.hosts.map((host) => {
     const hs = db.getHostState(host.id);
     const supported = (hs?.gateVersion ?? 1) >= 4;
@@ -234,24 +240,30 @@ export function backupOverview(engine) {
     const lastBk = new Map(db.lastBackups(host.id).map((r) => [r.vmid, r]));
     const lastOk = new Map(db.lastOkBackups(host.id).map((r) => [r.vmid, r.start]));
     const pauseToday = as?.pauseDay != null && now.getDay() === (as.pauseDay % 7);
+    const plansActive = engine.snapPlansActive(host.id), planCtx = { plans: snapPlans, assign: engine.snapAssign(host.id), as };
+    const hostLevels = legacyLevels(engine.snapCtl(host.id).plan, as?.keep);
     const guests = db.guestsOf(host.id).filter((g) => !g.template).map((g) => {
       const mine = snaps.filter((x) => x.vmid === g.vmid);
       const by = (label) => { const l = mine.filter((x) => x.label === label); return { count: l.length, newest: l[0]?.ts ?? null, oldest: l.at(-1)?.ts ?? null }; };
-      const snapshots = { hourly: by('hourly'), weekly: by('weekly'), monthly: by('monthly'), other: mine.filter((x) => !x.label).length };
+      const snapshots = { hourly: by('hourly'), daily: by('daily'), weekly: by('weekly'), monthly: by('monthly'), other: mine.filter((x) => !x.label).length };
       const tagged = g.tags.includes(tag);
+      const plan = plansActive ? engine.guestPlan(host.id, g, planCtx) : null;
+      const levels = plan ? plan.levels : tagged ? hostLevels : null;
       const findings = [];
       const add = (level, text) => findings.push({ level, text });
-      if (tagged && g.status === 'running' && as?.known) {
+      if (levels && g.status === 'running' && as?.known) {
         if (!as.enabled) add('info', 'Snapshots sind auf dem Host ausgeschaltet');
         else {
-          const hAge = snapshots.hourly.newest ? (t - snapshots.hourly.newest) / 60000 : null;
-          if (hAge == null && uptimeMin > 90 && !pauseToday) add('watch', 'Noch kein Stunden-Snapshot vorhanden');
-          else if (hAge != null && hAge > 90 && uptimeMin > hAge && !pauseToday) add('watch', `Letzter Stunden-Snapshot vor ${Math.round(hAge / 60)} h, obwohl der Host läuft`);
-          if (as.keep?.hourly && snapshots.hourly.count > as.keep.hourly) add('info', `${snapshots.hourly.count} Stunden-Snapshots, vorgesehen sind ${as.keep.hourly}`);
-          const wAge = snapshots.weekly.newest ? (t - snapshots.weekly.newest) / DAY_MS : null;
-          if (wAge == null || wAge > 9) add('info', wAge == null ? 'Noch kein wöchentlicher Snapshot' : `Letzter wöchentlicher Snapshot vor ${Math.round(wAge)} Tagen (Sonntag 00:25, läuft nur, wenn der Host dann an ist)`);
-          const mAge = snapshots.monthly.newest ? (t - snapshots.monthly.newest) / DAY_MS : null;
-          if (mAge == null || mAge > 35) add('info', mAge == null ? 'Noch kein monatlicher Snapshot' : `Letzter monatlicher Snapshot vor ${Math.round(mAge)} Tagen (am 1. oder 2. um 00:45, läuft nur, wenn der Host dann an ist)`);
+          for (const l of LABELS) {
+            if (!levels[l].on) continue;
+            const { newest, count } = snapshots[l], age = newest ? t - newest : null, limit = maxAge(l, levels[l], as.pauseDay);
+            // Stündlich ist ein Alarm, wenn der Host lange genug lief; die übrigen Stufen holt das Tool nach, das ist nur ein Hinweis.
+            const hourly = l === 'hourly', upMs = uptimeMin * 60000;
+            if (hourly && (pauseToday || upMs <= (age ?? limit))) { /* Pausentag oder Host gerade erst an */ }
+            else if (age == null) add(hourly ? 'watch' : 'info', hourly ? 'Noch kein Stunden-Snapshot vorhanden' : `Noch kein ${ADJ[l]} Snapshot`);
+            else if (age > limit) add(hourly ? 'watch' : 'info', hourly ? `Letzter Stunden-Snapshot vor ${Math.round(age / 3600e3)} h, obwohl der Host läuft` : `Letzter ${ADJ[l]} Snapshot vor ${Math.round(age / DAY_MS)} Tagen`);
+            if (hourly && count > levels.hourly.keep) add('info', `${count} Stunden-Snapshots, vorgesehen sind ${levels.hourly.keep}`);
+          }
         }
       }
       const bk = lastBk.get(g.vmid);
@@ -262,7 +274,7 @@ export function backupOverview(engine) {
       }
       else if (okAt && (t - okAt) / DAY_MS > 9) add('watch', `Kein Backup seit ${Math.round((t - okAt) / DAY_MS)} Tagen (üblich: wöchentlich montags)`);
       const level = findings.reduce((a, f) => (lv(f.level) > lv(a) ? f.level : a), 'ok');
-      return { vmid: g.vmid, type: g.type, name: g.name, status: g.status, tags: g.tags, tagged, snapshots, backup, findings, level };
+      return { vmid: g.vmid, type: g.type, name: g.name, status: g.status, tags: g.tags, tagged, plan, levels, snapshots, backup, findings, level };
     });
     const tasks = db.tasksOf(host.id, 12).map((tk) => {
       const gs = tk.parsed ? db.taskGuests(tk.upid) : [];
@@ -274,12 +286,14 @@ export function backupOverview(engine) {
     // Snapshot-Verlauf der letzten 30 Tage, zusammengefasst zu Läufen
     const hist = db.snapHistory(host.id, t - 30 * DAY_MS);
     const firstSnap = new Map(); for (const r of hist) firstSnap.set(r.vmid, Math.min(r.ts, firstSnap.get(r.vmid) ?? Infinity));
+    // Mit Plänen fehlt ein Gast nur, wenn ein anderer Gast desselben Plans dabei war und er den Plan zu der Zeit schon hatte.
+    const expected = (g, run) => (!plansActive ? g.tagged : !!g.levels?.[run.label]?.on && (g.plan.since ?? 0) <= run.ts && run.guests.some((x) => guests.find((y) => y.vmid === x.vmid)?.plan.key === g.plan.key));
     const gName = (vmid) => guests.find((g) => g.vmid === vmid)?.name ?? null;
     const snapRuns = groupSnapRuns(hist).slice(0, 80).map((run) => ({
       label: run.label, name: run.name, at: iso(run.ts),
       guests: run.guests.map((g) => ({ vmid: g.vmid, type: g.type, name: gName(g.vmid), gone: iso(g.gone) })),
       // Gäste mit dem Tag, die in diesem Lauf fehlen (nur bei Läufen von autosnap; Gäste, die erst später dazukamen, zählen nicht)
-      missing: run.label ? guests.filter((g) => g.tagged && !run.guests.some((x) => x.vmid === g.vmid) && !(firstSnap.get(g.vmid) > run.ts))
+      missing: run.label ? guests.filter((g) => expected(g, run) && !run.guests.some((x) => x.vmid === g.vmid) && !(firstSnap.get(g.vmid) > run.ts))
         .map((g) => ({ vmid: g.vmid, name: g.name, status: g.status })) : [],
     }));
     // Verwaiste Snapshots. Gibt es die Nummer auf einem anderen Host, kann die Platte eine Kopie von dort sein: Hinweis in der Oberfläche.
@@ -291,7 +305,7 @@ export function backupOverview(engine) {
     };
     return {
       id: host.id, label: host.label ?? host.id, reachable: !!hs?.reachable, supported, snapRuns, orphans, gate: { version: hs?.gateVersion ?? null, expected: EXPECTED_GATE_VERSION },
-      autosnap: as ? { ...as, ts: iso(as.ts), pauseToday } : null, snapControl: snapControl(engine, host.id, as, t), snapRunning: (() => { const r = engine.snapRunning?.get(host.id); return r ? { label: r.label, since: iso(r.since), manual: r.manual } : null; })(), guests, tasks, runningJob: tasks.find((x) => x.running) ?? null,
+      autosnap: as ? { ...as, ts: iso(as.ts), pauseToday } : null, snapControl: snapControl(engine, host.id, as, t), snapRunning: (() => { const r = engine.snapRunning?.get(host.id); return r ? { label: r.label, plan: r.plan ?? null, since: iso(r.since), manual: r.manual } : null; })(), guests, tasks, runningJob: tasks.find((x) => x.running) ?? null,
       lastRun: tasks.find((x) => !x.running && x.parsed) ?? null, polledAt: iso(Number(db.getSetting(`backups_poll:${host.id}`) ?? 0) || null),
     };
   });
@@ -299,7 +313,7 @@ export function backupOverview(engine) {
   const allTasks = hosts.flatMap((h) => h.tasks.map((x) => ({ ...x, hostId: h.id, hostLabel: h.label }))).filter((x) => x.start).sort((a, b) => b.start.localeCompare(a.start));
   const guestsAll = hosts.flatMap((h) => h.guests.map((g) => ({ ...g, hostId: h.id })));
   return {
-    now: iso(now), hosts, lastRun: allTasks[0] ?? null, control: backupControl(engine),
+    now: iso(now), hosts, snapPlans: { standard: snapPlans.standard, plans: snapPlans.plans.map((p) => ({ ...p, guests: hosts.reduce((n, x) => n + x.guests.filter((g) => g.plan?.key === p.id).length, 0) })) }, lastRun: allTasks[0] ?? null, control: backupControl(engine),
     kpi: {
       failedCause: hosts.some((h) => h.lastRun?.summary?.cause === 'verbindung') ? 'verbindung' : null, guests: guestsAll.length, snapshotsOn: hosts.filter((h) => h.autosnap?.enabled).length, snapshotsOff: hosts.filter((h) => h.autosnap?.known && !h.autosnap.enabled).length,
       problems: guestsAll.filter((g) => lv(g.level) >= lv('watch')).length, failedBackups: guestsAll.filter((g) => g.backup?.result === 'failed').length,

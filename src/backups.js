@@ -126,8 +126,8 @@ export function parseAutosnap(text) {
   for (const l of ['hourly', 'weekly', 'monthly']) { const m = new RegExp(`^\\s*${l}\\)[^\\n]*?KEEP=(\\d+)`, 'm').exec(wrapper); if (m) keep[l] = Number(m[1]); }
   const pause = /^\s*PAUSE_DAY=(\d)/m.exec(wrapper);
   let tag = /^\s*TAG="?([\w-]+)"?/m.exec(wrapper)?.[1] ?? /--tags\s+(\S+)/.exec(wrapper)?.[1] ?? 'autosnap';
-  // Verwalteter Wrapper (v2): Die Werte stehen in /etc/autosnap.conf, im Skript nur die Standardwerte.
-  const managed = /^# autosnap-run v2/m.test(wrapper);
+  // Verwalteter Wrapper (ab v2): Die Werte stehen in /etc/autosnap.conf, im Skript nur die Standardwerte.
+  const wrapperVersion = Number(/^# autosnap-run v(\d+)/m.exec(wrapper)?.[1] ?? 1), managed = wrapperVersion >= 2;
   const conf = {};
   for (const l of confText.split('\n')) { const m = /^([A-Z_]+)=(\S+)$/.exec(l.trim()); if (m) conf[m[1]] = m[2]; }
   const cn = (k, d) => (/^\d{1,3}$/.test(conf[k] ?? '') ? Number(conf[k]) : d);
@@ -144,7 +144,7 @@ export function parseAutosnap(text) {
     const m = CRON_RE.exec(s); if (m) entries.push({ spec: m[1], text: describeCron(m[1]), user: m[2], command: m[3] });
   }
   return {
-    enabled: /^schalter:\s*an/mi.test(t), known: /^schalter:/m.test(t), keep, pauseDay, tag, cron: entries, managed, monthlyDay, onlyRunning,
+    enabled: /^schalter:\s*an/mi.test(t), known: /^schalter:/m.test(t), keep, pauseDay, tag, cron: entries, managed, wrapperVersion, monthlyDay, onlyRunning,
     log: log.split('\n').map((x) => x.trim()).filter((x) => x && !x.startsWith('-- ')).slice(-40),
   };
 }

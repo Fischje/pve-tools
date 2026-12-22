@@ -33,6 +33,8 @@
 #   snap-conf <stündlich> <wöchentlich> <monatlich> <pausentag> <monatstag>
 #                                            schreibt /etc/autosnap.conf (Aufbewahrung 1–99/1–52/1–36, Pausentag 0=keiner oder 1–7, Monatstag 1–28)
 #   snap-dryrun hourly|weekly|monthly        Probelauf ohne Wirkung (zeigt, welche Container betroffen wären)
+#   snap-plan hourly|daily|weekly|monthly <behalten> <ids>   Lauf nur für die Gäste <ids> (Ziffern, Komma getrennt) mit dieser Aufbewahrung
+#   snap-loeschen lxc|qemu <id> <name>[,<name>…]  Snapshots eines Gastes löschen, nur solche von autosnap (Name auto<Stufe><Zeit>)
 # Verwaiste Snapshots löschen (PVE-Hosts, Recht "snapshots-loeschen"):
 #   verwaist-loeschen <dataset>@<snap>[,<snap>…]  zfs destroy für einzelne Snapshots. Das Skript prüft vorher selbst noch einmal, dass es den
 #                                            Gast nicht mehr gibt. Platten (Datasets, Volumes) löscht dieser Befehl nie.
@@ -53,7 +55,7 @@
 set -euo pipefail
 
 # Version dieses Prüfskripts. Das Tool vergleicht sie mit der eigenen und zeigt veraltete Hosts an. Bei Änderungen hochzählen.
-GATE_VERSION=18
+GATE_VERSION=19
 
 fail() { echo "gate: $*" >&2; exit 64; }
 
@@ -395,6 +397,28 @@ case "${a[0]}" in
     [[ -x /usr/local/sbin/autosnap-run ]] || fail "autosnap-run fehlt"
     [[ "${a[2]:-}" == "force" ]] && export FORCE=1
     exec flock -n /run/diskmon-snap.lock /usr/local/sbin/autosnap-run "${a[1]}" ;;
+  snap-plan)
+    need snapshots
+    [[ ${#a[@]} -eq 4 ]] || fail "Argumente: snap-plan hourly|daily|weekly|monthly <behalten> <ids>"
+    [[ "${a[1]}" =~ ^(hourly|daily|weekly|monthly)$ ]] || fail "unbekannte Bezeichnung"
+    [[ "${a[2]}" =~ ^[1-9][0-9]?$ ]] || fail "behalten: erlaubt sind 1 bis 99"
+    [[ "${a[3]}" =~ ^[0-9]{3,9}(,[0-9]{3,9}){0,63}$ ]] || fail "ungültige Liste: nur Gast-IDs, mit Komma getrennt"
+    [[ -x /usr/local/sbin/autosnap-run ]] || fail "autosnap-run fehlt"
+    # Ein älterer Wrapper würde Aufbewahrung und Gäste übergehen und alle Gäste mit dem Tag nehmen.
+    grep -q '^# autosnap-run v3' /usr/local/sbin/autosnap-run || fail "autosnap-run ist zu alt für Pläne (Skript aktualisieren mit Haken Snapshots auslösen erlauben)"
+    exec flock -n /run/diskmon-snap.lock /usr/local/sbin/autosnap-run "${a[1]}" "${a[2]}" "${a[3]}" ;;
+  snap-loeschen)
+    need snapshots
+    [[ ${#a[@]} -eq 4 && "${a[1]}" =~ ^(lxc|qemu)$ && "${a[2]}" =~ ^[0-9]{3,9}$ ]] || fail "Argumente: snap-loeschen lxc|qemu <id> <name>[,<name>…]"
+    # Nur Namen, die autosnap vergibt: von Hand angelegte Snapshots kann dieser Befehl nicht löschen.
+    [[ "${a[3]}" =~ ^auto_?(hourly|daily|weekly|monthly)[0-9_T]+(,auto_?(hourly|daily|weekly|monthly)[0-9_T]+){0,49}$ ]] || fail "nur Snapshots von autosnap"
+    [[ "${a[1]}" == lxc ]] && tool=pct || tool=qm
+    command -v "$tool" >/dev/null 2>&1 || fail "$tool fehlt (kein Proxmox-Host?)"
+    exec 9>/run/diskmon-snap.lock
+    flock -w 60 9 || fail "Gerade läuft ein Snapshot-Lauf. Bitte später noch einmal."
+    IFS=, read -r -a sn <<< "${a[3]}"; rc=0
+    for s in "${sn[@]}"; do "$tool" delsnapshot "${a[2]}" "$s" >/dev/null || { echo "nicht gelöscht: $s" >&2; rc=1; }; done
+    exit "$rc" ;;
   snap-switch)
     need snapshots
     [[ ${#a[@]} -eq 2 && "${a[1]}" =~ ^(on|off)$ ]] || fail "Argumente: snap-switch on|off"
@@ -424,7 +448,7 @@ case "${a[0]}" in
     need snapshots
     [[ ${#a[@]} -eq 2 && "${a[1]}" =~ ^(hourly|weekly|monthly)$ ]] || fail "Argumente: snap-dryrun hourly|weekly|monthly"
     [[ -x /usr/local/sbin/autosnap-run ]] || fail "autosnap-run fehlt"
-    grep -q '^# autosnap-run v2' /usr/local/sbin/autosnap-run || fail "autosnap-run ist noch nicht die verwaltete Version (Skript aktualisieren mit Haken Snapshots auslösen erlauben)"
+    grep -q '^# autosnap-run v[0-9]' /usr/local/sbin/autosnap-run || fail "autosnap-run ist noch nicht die verwaltete Version (Skript aktualisieren mit Haken Snapshots auslösen erlauben)"
     export DRYRUN=1 FORCE=1
     exec flock -n /run/diskmon-snap.lock /usr/local/sbin/autosnap-run "${a[1]}" ;;
   storage-status)

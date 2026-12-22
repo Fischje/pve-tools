@@ -269,7 +269,7 @@ function hostsTable() {
 
 
 const RIGHT_DEFS = [
-  ['snapshots', 'Snapshots auslösen erlauben', 'nur Proxmox-Hosts wie router und pve: das Tool darf das autosnap-Skript starten, den Snapshot-Schalter setzen, den Cron von proxmox-autosnap aus- und einschalten und installiert den verwalteten Wrapper autosnap-run.'],
+  ['snapshots', 'Snapshots auslösen erlauben', 'nur Proxmox-Hosts wie router und pve: das Tool darf das autosnap-Skript starten, dessen Snapshots löschen (nie von Hand angelegte), den Snapshot-Schalter setzen, den Cron von proxmox-autosnap aus- und einschalten und installiert den verwalteten Wrapper autosnap-run.'],
   ['snapshots-loeschen', 'Verwaiste Snapshots löschen erlauben', 'nur Proxmox-Hosts (router, pve): das Tool darf Snapshots löschen, deren CT oder VM es nicht mehr gibt. Das Prüfskript prüft das vor jedem Löschen selbst. Snapshots vorhandener Gäste und Platten kann das Tool damit nicht löschen.'],
   ['platten-loeschen', 'Übrig gebliebene Platten löschen erlauben', 'nur Proxmox-Hosts (router, pve): das Tool darf ZFS-Platten samt Snapshots löschen, deren CT oder VM es nicht mehr gibt. Auch das prüft das Prüfskript vor jedem Löschen selbst. Platten vorhandener Gäste kann das Tool damit nicht löschen.'],
   ['backup-starten', 'Backups starten erlauben', 'nur Proxmox-Hosts (router, pve): das Tool darf vzdump mit festen Parametern als eigenen Dienst starten.'],

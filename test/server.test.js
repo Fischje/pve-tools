@@ -376,6 +376,7 @@ test('Update-Schutz: Backup-Tabellen einer älteren Version werden ergänzt und 
 
 test('Snapshot-Steuerung per API: übernehmen, Schalter, Lauf von Hand, Rechte und Eingaben werden geprüft', async () => {
   const { call, close, engine } = await boot();
+  engine.client('pve').t.w.state.get('pve').wrapper = 2; // Host vor den Plänen: gemeinsame Planung
   await engine.pollHost('pve', { force: true }); await engine.pollHost('router', { force: true });
   const sc = async (id) => (await call('GET', '/api/backups')).json.hosts.find((h) => h.id === id).snapControl;
   assert.equal((await sc('pve')).mode, 'cron');
@@ -533,4 +534,45 @@ test('Verwaiste Snapshots: anzeigen, löschen, Fehler und fehlendes Recht', asyn
   assert.match((await post('pve', { action: 'orphans-delete', items: [{ dataset: ds, snaps: ['x'] }] })).json.error, /nicht freigegeben/);
   assert.match((await disk('fast/vm/subvol-115-disk-0', 115)).json.error, /nicht freigegeben/);
   close();
+});
+
+test('Snapshot-Pläne per API: ansehen, ändern, zuweisen, übrige Snapshots löschen', async () => {
+  const { call, close, engine } = await boot();
+  await engine.pollHost('pve', { force: true }); await engine.pollHost('router', { force: true });
+  const get = async (id = 'pve') => { const j = (await call('GET', '/api/backups')).json; return { plans: j.snapPlans, host: j.hosts.find((h) => h.id === id) }; };
+  const post = (body, id = 'pve') => call('POST', `/api/hosts/${id}/snapshots`, body);
+  assert.equal((await get()).host.snapControl.plansActive, false, 'solange der Cron auslöst, gelten keine Pläne');
+  assert.equal((await post({ action: 'assign', vmids: [112], plan: 'normal' })).status, 400);
+  await post({ action: 'mode', mode: 'tool' });
+  let { plans, host } = await get();
+  assert.deepEqual(plans.plans.map((p) => p.name), ['Intensiv', 'Normal', 'Sparsam']);
+  assert.equal(host.snapControl.plansActive, true);
+  assert.deepEqual(host.snapControl.runs.map((r) => r.label), ['hourly', 'daily', 'weekly'], 'nur der Standard-Plan hat Gäste');
+  assert.equal(plans.plans[0].guests, host.guests.filter((g) => g.tagged).length);
+  assert.ok(host.guests.find((g) => g.vmid === 141).levels === null);
+
+  const r = await post({ action: 'assign', vmids: [112, 113], plan: 'normal' });
+  assert.equal(r.status, 200);
+  assert.deepEqual(r.json.leftovers.map((x) => x.vmid), [112, 113]);
+  const l112 = r.json.leftovers[0];
+  assert.deepEqual([...new Set(l112.snaps.map((s) => s.label))].sort(), ['hourly', 'monthly']);
+  assert.equal((await post({ action: 'leftovers-delete', items: [{ vmid: 112, names: ['vor-update'] }] })).status, 400);
+  const weekly = (await get()).host.guests.find((g) => g.vmid === 112).snapshots.weekly.count;
+  assert.equal((await post({ action: 'leftovers-delete', items: [{ vmid: 112, names: l112.snaps.map((s) => s.name) }] })).json.deleted, l112.snaps.length);
+  host = (await get()).host;
+  const g112 = host.guests.find((g) => g.vmid === 112);
+  assert.equal(g112.plan.name, 'Normal');
+  assert.equal(g112.snapshots.hourly.count, 0);
+  assert.equal(g112.snapshots.weekly.count, weekly, 'Snapshots einer Stufe im Plan bleiben');
+  assert.ok(!host.snapControl.leftovers.some((x) => x.vmid === 112) && host.snapControl.leftovers.some((x) => x.vmid === 113));
+  assert.ok(!g112.findings.some((f) => /Stunden-Snapshot/.test(f.text)), 'kein Alarm wegen fehlender Stunden-Snapshots');
+
+  const normal = plans.plans[1];
+  assert.equal((await call('POST', '/api/snapplans', { action: 'save', plan: { ...normal, name: 'Ruhig', levels: { ...normal.levels, daily: { on: true, time: '06:30', keep: 14 } } } })).status, 200);
+  assert.equal((await get()).plans.plans[1].levels.daily.keep, 14);
+  for (const body of [{ action: 'save', plan: { ...normal, levels: { ...normal.levels, daily: { on: true, time: '25:00', keep: 7 } } } }, { action: 'save', plan: { ...normal, name: 'Intensiv' } }, { action: 'save', plan: { name: 'x' } }, { action: 'save' }, { action: 'delete', id: 'intensiv' }, { action: 'delete', id: 'normal' }, { action: 'standard', id: 'nope' }, { action: 'quatsch' }]) {
+    assert.equal((await call('POST', '/api/snapplans', body)).status, 400, JSON.stringify(body));
+  }
+  assert.equal((await post({ action: 'assign', vmids: [112], plan: 'normal' }, 'router')).status, 400, 'ohne Recht');
+  await close();
 });

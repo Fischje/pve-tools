@@ -89,6 +89,24 @@ export class HostClient {
     const r = await this.t.run(`snap-run ${label}${force ? ' force' : ''}`, 15 * 60000);
     return { ok: r.code === 0, code: r.code, text: `${r.stdout}${r.stderr}`.trim().slice(-600) };
   }
+  /** Lauf eines Plans für bestimmte Gäste (Prüfskript ab Version 19, Wrapper v3). Höchstens 64 Gäste je Aufruf. */
+  async snapPlan(label, keep, ids) {
+    let out = { ok: true, code: 0, text: '' };
+    for (let i = 0; i < ids.length; i += 64) {
+      const r = await this.t.run(`snap-plan ${label} ${keep} ${ids.slice(i, i + 64).join(',')}`, 15 * 60000);
+      const text = `${r.stdout}${r.stderr}`.trim().slice(-600);
+      if (r.code !== 0) return { ok: false, code: r.code, text };
+      out = { ...out, text };
+    }
+    return out;
+  }
+  /** Snapshots eines Gastes löschen. Das Prüfskript nimmt nur Namen von autosnap an. */
+  async snapDelete(type, vmid, names) {
+    for (let i = 0; i < names.length; i += 50) {
+      const r = await this.t.run(`snap-loeschen ${type} ${vmid} ${names.slice(i, i + 50).join(',')}`, 15 * 60000);
+      if (r.code !== 0) throw new Error(r.stderr.trim().slice(-300) || 'Löschen fehlgeschlagen');
+    }
+  }
   async snapSwitch(on) { const r = await this.t.run(`snap-switch ${on ? 'on' : 'off'}`, 20000); if (r.code !== 0) throw new Error(r.stderr.trim() || 'Schalter nicht gesetzt'); }
   /** Aufbewahrung und Pausentag in /etc/autosnap.conf schreiben (verwalteter Wrapper). pauseDay: 0 = keiner, 1–7 = Mo–So. */
   async snapConf({ keepHourly, keepWeekly, keepMonthly, pauseDay, monthlyDay }) {

@@ -57,14 +57,14 @@ if [[ -n "${DISKMON_RECHTE+x}" ]]; then
   chmod 0644 "$ZIEL/rechte"
 fi
 
-# Mit dem Recht "snapshots" wird auch der verwaltete Wrapper autosnap-run (v2) installiert, damit das Tool Aufbewahrung und Pausentag
+# Mit dem Recht "snapshots" wird auch der verwaltete Wrapper autosnap-run (v3) installiert, damit das Tool Aufbewahrung und Pausentag
 # ändern kann. Der alte Wrapper bleibt als autosnap-run.vorher-<Zeit> erhalten. Seine Werte werden in /etc/autosnap.conf übernommen.
 if [[ ",${DISKMON_RECHTE:-}," == *,snapshots,* && -f "$HIER/autosnap-run" ]]; then
   WRAP=/usr/local/sbin/autosnap-run
   if [[ ! -x /usr/local/sbin/proxmox-autosnap.py ]]; then
     echo "Hinweis: /usr/local/sbin/proxmox-autosnap.py fehlt, der Wrapper autosnap-run wird nicht installiert."
   else
-    if [[ -f "$WRAP" ]] && ! grep -q '^# autosnap-run v2' "$WRAP"; then
+    if [[ -f "$WRAP" ]] && ! grep -q '^# autosnap-run v[0-9]' "$WRAP"; then
       cp -p "$WRAP" "$WRAP.vorher-$(date +%Y%m%d%H%M%S)"
       if [[ ! -e /etc/autosnap.conf ]]; then
         num() { sed -n "s/^$1=\([0-9]\{1,3\}\).*/\1/p" "$WRAP" | head -1; }
@@ -79,7 +79,7 @@ if [[ ",${DISKMON_RECHTE:-}," == *,snapshots,* && -f "$HIER/autosnap-run" ]]; th
       fi
     fi
     install -m 0755 -o root -g root "$HIER/autosnap-run" "$WRAP"
-    echo "Wrapper autosnap-run (v2) installiert."
+    echo "Wrapper autosnap-run (v3) installiert."
   fi
 fi
 

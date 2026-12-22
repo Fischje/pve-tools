@@ -175,17 +175,18 @@ export class DemoTransport {
         if (!w.rightsOf(this.id).includes('herunterfahren')) return { code: 64, stdout: '', stderr: "gate: Recht 'herunterfahren' ist für diesen Host nicht freigegeben" };
         (st.snapCalls ??= []).push(command); w.setUp(this.id, false); return ok('Herunterfahren in 20 Sekunden');
       }
-      case 'snap-run': case 'snap-switch': case 'snap-cron': case 'snap-conf': case 'snap-dryrun': {
+      case 'snap-run': case 'snap-switch': case 'snap-cron': case 'snap-conf': case 'snap-dryrun': case 'snap-plan': case 'snap-loeschen': {
         if (!w.rightsOf(this.id).includes('snapshots')) return { code: 64, stdout: '', stderr: "gate: Recht 'snapshots' ist für diesen Host nicht freigegeben" };
         (st.snapCalls ??= []).push(command);
         if (a[0] === 'snap-conf') { st.conf = { ...(st.conf ?? {}), KEEP_HOURLY: a[1], KEEP_WEEKLY: a[2], KEEP_MONTHLY: a[3], PAUSE_DAY: a[4], MONTHLY_DAY: a[5], TAG: st.conf?.TAG ?? 'autosnap', ONLY_RUNNING: st.conf?.ONLY_RUNNING ?? 1 }; return ok('ok'); }
         if (a[0] === 'snap-dryrun') return ok(`Wrapper: autosnap-run v2, Bezeichnung ${a[1]}, Aufbewahrung ${(st.conf ?? {})['KEEP_' + a[1].toUpperCase()] ?? 8}, Auswahl: laufende Container mit Tag autosnap: 109 112 113 118\nContainer 109: würde Snapshot anlegen (Demo)`);
+        if (a[0] === 'snap-loeschen') { if (st.snapFail) return { code: 1, stdout: '', stderr: 'nicht gelöscht (Demo)' }; for (const n of a[3].split(',')) (st.snapGone ??= new Set()).add(`${a[2]}/${n}`); return ok(''); }
         if (a[0] === 'snap-cron') { if (a[1] === 'off' && !st.cronStuck) st.cronOff = true; if (a[1] === 'on') st.cronOff = false; return ok(`cron: ${st.cronOff ? 'vom-tool-aus' : 'an'}`); }
         if (a[0] === 'snap-switch') { st.snapOff = a[1] === 'off'; return ok(`schalter: ${st.snapOff ? 'aus' : 'an'}`); }
         return st.snapFail ? { code: 1, stdout: '', stderr: 'autosnap: Fehler (Demo)' } : ok('autosnap: ok');
       }
       case 'guests': { if (this.id === 'pbs') return ok(''); const g = demoGuests(this.id); return ok(`lxc\t${JSON.stringify(g)}\nqemu\t[]\n`); }
-      case 'snapshots': { if (this.id === 'pbs') return ok(''); return ok(demoSnapshots(this.id, w.clock()).map((r) => `${r.type}\t${r.vmid}\t${JSON.stringify(r.list)}`).join('\n') + '\n'); }
+      case 'snapshots': { if (this.id === 'pbs') return ok(''); return ok(demoSnapshots(this.id, w.clock()).map((r) => `${r.type}\t${r.vmid}\t${JSON.stringify(r.list.filter((x) => !st.snapGone?.has(`${r.vmid}/${x.name}`)))}`).join('\n') + '\n'); }
       case 'verwaiste-snapshots': {
         if (st.orphanError) return { code: 64, stdout: '', stderr: st.orphanError };
         const vols = (st.orphans ??= demoOrphans(this.id, w.clock()));
@@ -207,7 +208,7 @@ export class DemoTransport {
       }
       case 'tasks': { if (this.id === 'pbs') return ok(''); return ok(JSON.stringify([...(w.vzdumpTask(this.id) ? [w.vzdumpTask(this.id)] : []), ...demoBackups(this.id, w.clock()).tasks])); }
       case 'tasklog': { const log = w.vzdumpLog(this.id, a[1]) ?? demoBackups(this.id, w.clock()).logs[a[1]]; return log ? ok(JSON.stringify(log)) : { code: 64, stdout: '', stderr: 'gate: unbekannte Aufgabe' }; }
-      case 'autosnap': { if (this.id === 'pbs') return ok(''); return ok(demoAutosnapText(this.id, w.clock(), { cronOff: !!st.cronOff, off: !!st.snapOff, conf: this.id === 'pve' ? (st.conf ??= { KEEP_HOURLY: 8, KEEP_WEEKLY: 1, KEEP_MONTHLY: 1, PAUSE_DAY: 1, MONTHLY_DAY: 1, TAG: 'autosnap', ONLY_RUNNING: 1 }) : null })); }
+      case 'autosnap': { if (this.id === 'pbs') return ok(''); return ok(demoAutosnapText(this.id, w.clock(), { cronOff: !!st.cronOff, off: !!st.snapOff, wrapper: st.wrapper ?? 3, conf: this.id === 'pve' ? (st.conf ??= { KEEP_HOURLY: 8, KEEP_WEEKLY: 1, KEEP_MONTHLY: 1, PAUSE_DAY: 1, MONTHLY_DAY: 1, TAG: 'autosnap', ONLY_RUNNING: 1 }) : null })); }
       case 'uptime': return ok(String((w.clock().getTime() - st.bootAt) / 1000));
       case 'list': return ok({ blockdevices: [...st.disks.values()].map((d) => ({ name: d.json.device.name.slice(5), type: 'disk', model: d.json.model_name, serial: d.json.serial_number, size: d.json.user_capacity.bytes, rota: d.json.rotation_rate > 0, tran: d.json.device.protocol === 'NVMe' ? 'nvme' : 'sata' })) });
       case 'zpool': { const h = w.hosts.find((x) => x.id === this.id); return ok(zpoolStatusText(h.pools, st.scrubbing)); }

@@ -51,7 +51,7 @@ export function collectJobs({ data, tests, backups }) {
         go: { view: 'backups', tabs: { bk: 'laeufe', 'bk-host': host.id } } });
     }
     if (host.snapRunning) {
-      jobs.push({ kind: 'snap', title: `Snapshots auf ${host.label}`, detail: `${SNAP_DE[host.snapRunning.label] ?? host.snapRunning.label}${host.snapRunning.manual ? ', von Hand' : ''} · seit ${hhmm(new Date(host.snapRunning.since))}`,
+      jobs.push({ kind: 'snap', title: `Snapshots auf ${host.label}`, detail: `${host.snapRunning.plan ? `${host.snapRunning.plan}, ` : ''}${SNAP_DE[host.snapRunning.label] ?? host.snapRunning.label}${host.snapRunning.manual ? ', von Hand' : ''} · seit ${hhmm(new Date(host.snapRunning.since))}`,
         go: { view: 'backups', tabs: { bk: 'snapshots', 'bk-host': host.id } } });
     }
   }
