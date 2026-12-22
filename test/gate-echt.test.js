@@ -4,7 +4,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, chmodSync, existsSync, rmSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, chmodSync, existsSync, rmSync, symlinkSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { HostClient } from '../src/hostapi.js';
@@ -117,14 +117,17 @@ writeFileSync(P('zfs-snaps'), [
 ].join('\n') + '\n');
 fake('mountpoint', `[[ ! -e "${P('kein-pve')}" ]]`);
 fake('zfs', `S="${P('zfs-snaps')}"; ziel="\${!#}"
-if [[ "$1" == destroy ]]; then echo "zfs $*" >> "${P('aufrufe.log')}"; exit 0; fi
+if [[ "$1" == destroy ]]; then echo "zfs $*" >> "${P('aufrufe.log')}"; if [[ -s "${P('busy')}" ]]; then sed -i 1d "${P('busy')}"; echo "cannot destroy '$ziel': dataset is busy" >&2; exit 1; fi; exit 0; fi
+[[ "$1" == get ]] && { echo volume; exit; }
+[[ "$1" == holds ]] && { cat "${P('holds')}" 2>/dev/null; exit 0; }
 [[ "$ziel" == gibtsnicht* ]] && exit 1
 if [[ "$*" == "list -H -r -t filesystem,volume -o name "* ]]; then echo "$ziel"; [[ "$ziel" == *base-130* ]] && echo "$ziel/vm-133-disk-0"; exit 0
 elif [[ "$*" == *"-t filesystem,volume"* ]]; then cut -d@ -f1 "$S" | grep "^$ziel/" | sort -u | while read -r n; do printf '%s\\t2000\\t5000\\t7000\\n' "$n"; done
 elif [[ "$*" == *"-t snapshot"*"creation"* ]]; then grep "^$ziel/" "$S" | while read -r n; do printf '%s\\t1793000000\\t1000\\n' "$n"; done
+elif [[ "$*" == "list -H -r -t snapshot -o name "* ]]; then grep "^$ziel@" "$S"
 elif [[ "$*" == *"-t snapshot"* ]]; then grep -xF -- "$ziel" "$S"
 else echo "$ziel"; fi`);
-writeFileSync(P('gate.sh'), gate.replaceAll('/etc/pve', P('pve')));
+writeFileSync(P('gate.sh'), gate.replaceAll('/etc/pve', P('pve')).replaceAll('/dev/zvol', P('zvol')).replaceAll('/sys/block', P('sysblock')).replaceAll('/proc/', `${P('proc')}/`));
 
 test('Verwaiste Snapshots über das echte Prüfskript: nur Platten ohne Gast in den Proxmox-Speichern', async () => {
   const vols = await client.orphans();
@@ -172,4 +175,28 @@ test('Übrig gebliebene Platte löschen über das echte Prüfskript: eigenes Rec
   assert.deepEqual(destroyed(), []);
   await client.deleteOrphanDisk(ds);
   assert.deepEqual(destroyed(), [`zfs destroy -r ${ds}`]);
+});
+
+test('Belegte Platte: der Grund wird genannt und vorher nichts gelöscht, kurz belegt wird erneut versucht', async () => {
+  const ds = 'rpool/data/subvol-131-disk-0', destroyed = () => log().filter((x) => x.startsWith('zfs destroy -r')).length;
+  const file = (f, text) => { mkdirSync(path.dirname(P(f)), { recursive: true }); writeFileSync(P(f), text); };
+  const vorher = destroyed(), dev = P('dev/zd16');
+  file('proc/mounts', ''); file('proc/swaps', ''); file('dev/zd16', '');
+  mkdirSync(path.dirname(P(`zvol/${ds}`)), { recursive: true }); symlinkSync(dev, P(`zvol/${ds}`));
+  // VM läuft noch, obwohl ihre Konfiguration weg ist; zd160 ist eine andere Platte
+  file('proc/4711/cmdline', '/usr/bin/kvm\0-id\x00131\0-name\0alt\0'); file('proc/4711/comm', 'kvm\n'); mkdirSync(P('proc/4711/fd')); symlinkSync(dev, P('proc/4711/fd/12'));
+  file('proc/99/cmdline', 'cat\0'); file('proc/99/comm', 'cat\n'); mkdirSync(P('proc/99/fd')); symlinkSync(`${dev}0`, P('proc/99/fd/3'));
+  await assert.rejects(() => client.deleteOrphanDisk(ds), (e) => /es wurde nichts gelöscht\. Grund: VM 131 läuft noch \(Prozess 4711\)\.$/.test(e.message));
+  rmSync(P('proc/4711'), { recursive: true });
+  // LVM der VM auf dem Host aktiv, Partition eingehängt, Snapshot gesperrt
+  file('sysblock/zd16/zd16p3/holders/dm-5/dm/name', 'gast-root\n'); file('sysblock/zd16/zd16p3/holders/dm-5/dm/uuid', 'LVM-abc\n');
+  file('proc/mounts', `${dev}p1 /mnt/alt ext4 rw 0 0\n${dev}0 /mnt/fremd ext4 rw 0 0\n`); file('holds', `${ds}@autohourly1\tbehalten\tMon Nov 2\n`);
+  await assert.rejects(() => client.deleteOrphanDisk(ds), (e) => /LVM-Volume.*gast-root/.test(e.message) && /unter \/mnt\/alt/.test(e.message) && !/fremd/.test(e.message) && /autohourly1 ist gesperrt.*behalten/.test(e.message));
+  rmSync(P('sysblock'), { recursive: true }); file('proc/mounts', ''); rmSync(P('holds'));
+  assert.equal(destroyed(), vorher, 'bei belegter Platte darf zfs destroy nicht laufen');
+  file('busy', 'x\n');
+  await client.deleteOrphanDisk(ds);
+  assert.equal(destroyed(), vorher + 2, 'zweiter Versuch klappt');
+  file('busy', 'x\n'.repeat(5));
+  await assert.rejects(() => client.deleteOrphanDisk(ds), /nicht gelöscht \(ihre Snapshots möglicherweise schon\)\. Was sie belegt, ließ sich nicht feststellen/);
 });

@@ -53,7 +53,7 @@
 set -euo pipefail
 
 # Version dieses Prüfskripts. Das Tool vergleicht sie mit der eigenen und zeigt veraltete Hosts an. Bei Änderungen hochzählen.
-GATE_VERSION=16
+GATE_VERSION=17
 
 fail() { echo "gate: $*" >&2; exit 64; }
 
@@ -102,6 +102,42 @@ verwaist() {
   [[ "$rest" != "$1" && "$rest" =~ ^((base|basevol)-[0-9]+-[A-Za-z0-9_.-]+/)?(vm|subvol|base|basevol)-([0-9]+)-[A-Za-z0-9_.-]+$ ]] || return 1
   VMID="${BASH_REMATCH[4]}"
   [[ -z "${GAST[$VMID]:-}" && -z "${BELEGT[${rest##*/}]:-}" ]]
+}
+
+# belegt_von <dataset>: Was hält diese Platte noch offen? Nur lesend, eine Zeile je Grund, leer = nichts gefunden.
+belegt_von() {
+  local ds="$1" snaps dev name h n m pid pids
+  snaps="$(zfs list -H -r -t snapshot -o name "$ds" 2>/dev/null || true)"
+  if [[ -n "$snaps" ]]; then
+    while IFS=$'\t' read -r n h _; do [[ -z "$n" ]] || echo "Snapshot ${n#*@} ist gesperrt (zfs hold „$h“)"; done < <(xargs -d '\n' zfs holds -H <<< "$snaps" 2>/dev/null || true)
+  fi
+  pids=""
+  if [[ "$(zfs get -H -o value type "$ds" 2>/dev/null || true)" == volume ]]; then
+    dev="$(readlink -f "/dev/zvol/$ds" 2>/dev/null || true)"; name="${dev##*/}"
+    [[ "$name" =~ ^zd[0-9]+$ ]] || return 0
+    for h in "/sys/block/$name/holders"/* "/sys/block/$name/$name"p*/holders/*; do
+      [[ -e "$h" ]] || continue
+      n="$(cat "$h/dm/name" 2>/dev/null || true)"
+      case "$(cat "$h/dm/uuid" 2>/dev/null || true)" in
+        LVM-*) echo "auf dem Host ist ein LVM-Volume von dieser Platte aktiv (${n:-${h##*/}})" ;;
+        *) echo "auf dem Host benutzt das Gerät ${n:-${h##*/}} diese Platte" ;;
+      esac
+    done
+    while read -r m; do echo "auf dem Host eingehängt unter $m"; done < <(awk -v d="$dev" '$1 == d || index($1, d "p") == 1 { print $2 }' /proc/mounts)
+    if awk -v d="$dev" '$1 == d || index($1, d "p") == 1 { f = 1 } END { exit !f }' /proc/swaps 2>/dev/null; then echo "auf dem Host als Swap aktiv"; fi
+    if { zpool status -LP 2>/dev/null || true; } | grep -qE "[[:space:]]$dev(p[0-9]+)?[[:space:]]"; then echo "ein auf dem Host importierter ZFS-Pool liegt auf dieser Platte"; fi
+    pids="$(find /proc/[0-9]*/fd -maxdepth 1 \( -lname "$dev" -o -lname "${dev}p[0-9]*" \) 2>/dev/null | sed -n 's#.*/\([0-9]*\)/fd/.*#\1#p' | sort -un || true)"
+  else
+    m="$(awk -v d="$ds" '$1 == d { print $2; exit }' /proc/mounts)"
+    if [[ -n "$m" ]] && command -v fuser >/dev/null 2>&1; then pids="$(fuser -m "$m" 2>/dev/null || true)"; fi
+  fi
+  n=0
+  for pid in $pids; do
+    n=$((n + 1)); (( n <= 5 )) || { echo "und weitere Prozesse"; break; }
+    h="$(tr '\0' ' ' < "/proc/$pid/cmdline" 2>/dev/null || true)"
+    if [[ "$h" =~ kvm.*\ -id\ ([0-9]+)\  ]]; then echo "VM ${BASH_REMATCH[1]} läuft noch (Prozess $pid)"
+    else echo "Prozess $pid ($(cat "/proc/$pid/comm" 2>/dev/null || echo ?)) hat sie geöffnet"; fi
+  done
 }
 
 case "${a[0]}" in
@@ -211,7 +247,20 @@ case "${a[0]}" in
     unter="$(zfs list -H -r -t filesystem,volume -o name "$ds")" || fail "Platte gibt es nicht: $ds"
     [[ "$unter" == "$ds" ]] || fail "unter $ds liegen noch andere Platten"
     # Ohne -R und -f: Hängt ein Klon daran oder ist die Platte in Benutzung, lehnt ZFS ab.
-    exec zfs destroy -r "$ds" ;;
+    # Vorher nachsehen: zfs destroy -r löscht sonst erst die Snapshots und scheitert dann an der belegten Platte.
+    grund="$(belegt_von "$ds" || true)"
+    if [[ -n "$grund" ]]; then echo "belegt: nichts gelöscht" >&2; sed 's/^/grund: /' <<< "$grund" >&2; exit 1; fi
+    # "dataset is busy" kann kurz nach einem Zugriff auftreten (udev). Wie Proxmox selbst ein paar Mal versuchen.
+    for i in 1 2 3 4 5; do
+      if err="$(zfs destroy -r "$ds" 2>&1)"; then exit 0; fi
+      [[ "$err" == *"dataset is busy"* ]] || break
+      (( i == 5 )) || sleep 1
+    done
+    echo "$err" >&2
+    if [[ "$err" == *"dataset is busy"* ]]; then
+      grund="$(belegt_von "$ds" || true)"; sed 's/^/grund: /' <<< "${grund:-unbekannt}" >&2
+    fi
+    exit 1 ;;
   tasks)
     [[ ${#a[@]} -eq 1 ]] || fail "zu viele Argumente"
     command -v pvesh >/dev/null 2>&1 || exit 0

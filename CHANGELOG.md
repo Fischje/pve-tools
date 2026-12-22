@@ -3,6 +3,11 @@
 Neueste Version oben. Die Oberfläche liest die Versionsnummer und die letzten Einträge aus dieser Datei.
 Bei jeder Auslieferung die dritte Stelle hochzählen und hier einen Eintrag ergänzen (siehe `CLAUDE.md`).
 
+## 0.6.23 – 2026-12-22
+- Übrig gebliebene Platte löschen: Ist die Platte noch belegt („dataset is busy“), nennt das Tool jetzt den Grund, z. B. eine noch laufende VM oder ein Gerät auf dem Host, das sie benutzt. Das prüft es, bevor es etwas löscht. So bleiben auch die Snapshots erhalten, wenn die Platte noch benutzt wird.
+- Ist die Platte nur für einen Moment belegt, versucht es der Host einige Sekunden lang erneut.
+- Auf den Hosts ist „Skript aktualisieren“ nötig (Reiter „Hosts einrichten“). Die Haken bleiben, wie sie sind.
+
 ## 0.6.22 – 2026-12-22
 - Backups & Snapshots, Reiter „Snapshots“: Unter „Verwaiste Snapshots und Platten“ kannst du jetzt auch die übrig gebliebene Platte eines gelöschten CTs oder einer VM löschen, samt allen Snapshots darauf. Zur Bestätigung gibst du die Nummer des Gastes ein.
 - Platten ohne Snapshots stehen jetzt auch in der Liste, mit dem Platz, den sie belegen.

@@ -73,7 +73,14 @@ export class HostClient {
   /** Höchstens 50 Snapshots einer Platte löschen. Ob sie wirklich verwaist ist, prüft das Prüfskript selbst noch einmal. */
   async deleteOrphans(dataset, names) { const r = await this.t.run(`verwaist-loeschen ${dataset}@${names.join(',')}`, 10 * 60000); if (r.code !== 0) throw new Error(r.stderr.trim() || 'Löschen fehlgeschlagen'); }
   /** Übrig gebliebene Platte samt Snapshots löschen (Prüfskript ab Version 16, prüft selbst noch einmal). */
-  async deleteOrphanDisk(dataset) { const r = await this.t.run(`platte-loeschen ${dataset}`, 10 * 60000); if (r.code !== 0) throw new Error(r.stderr.trim() || 'Löschen fehlgeschlagen'); }
+  async deleteOrphanDisk(dataset) { const r = await this.t.run(`platte-loeschen ${dataset}`, 10 * 60000);
+    if (r.code === 0) return;
+    const err = r.stderr.trim(), why = [...err.matchAll(/^grund: (.+)$/gm)].map((m) => m[1]).filter((x) => x !== 'unbekannt');
+    if (/^belegt: /m.test(err)) throw new Error(`Die Platte ${dataset} wird noch benutzt, es wurde nichts gelöscht. Grund: ${why.join('; ')}.`);
+    // Hier lief zfs destroy -r schon: Snapshots können weg sein, obwohl die Platte noch da ist.
+    if (/dataset is busy/.test(err)) throw new Error(`Die Platte ${dataset} ist noch belegt und wurde nicht gelöscht (ihre Snapshots möglicherweise schon). ${why.length ? `Grund: ${why.join('; ')}.` : /^grund: /m.test(err) ? 'Was sie belegt, ließ sich nicht feststellen.' : 'Den Grund nennt das Tool, wenn du im Reiter „Hosts einrichten“ bei diesem Host „Skript aktualisieren“ wählst.'}`);
+    throw new Error(err || 'Löschen fehlgeschlagen');
+  }
 
   /** Freigegebene Rechtegruppen dieses Hosts (Prüfskript ab Version 6). */
   async rights() { const r = await this.t.run('rechte', 15000); return r.code === 0 ? r.stdout.split('\n').map((x) => x.trim()).filter(Boolean) : []; }

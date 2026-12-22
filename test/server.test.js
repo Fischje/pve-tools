@@ -520,7 +520,7 @@ test('Verwaiste Snapshots: anzeigen, löschen, Fehler und fehlendes Recht', asyn
   const disk = (dataset, vmid) => post('pve', { action: 'orphan-disk-delete', dataset, vmid });
   assert.match((await disk(ds, 115)).json.error, /Nummer/);
   assert.equal((await disk('rpool/data/subvol-109-disk-0', 109)).status, 400);
-  assert.match((await disk('fast/vm/subvol-115-disk-0', 115)).json.error, /busy/);
+  assert.match((await disk('fast/vm/subvol-115-disk-0', 115)).json.error, /noch belegt/);
   assert.equal((await disk(ds, 131)).status, 200);
   assert.deepEqual((await pve()).volumes.map((v) => v.vmid), [115]);
 
