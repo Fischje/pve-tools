@@ -127,6 +127,9 @@ elif [[ "$*" == *"-t snapshot"*"creation"* ]]; then grep "^$ziel/" "$S" | while 
 elif [[ "$*" == "list -H -r -t snapshot -o name "* ]]; then grep "^$ziel@" "$S"
 elif [[ "$*" == *"-t snapshot"* ]]; then grep -xF -- "$ziel" "$S"
 else echo "$ziel"; fi`);
+// mdadm --stop: entfernt das RAID aus dem nachgebauten /sys; steht in „md-klemmt“ etwas, bleibt es bestehen
+fake('mdadm', `echo "mdadm $*" >> "${P('aufrufe.log')}"; [[ -e "${P('md-klemmt')}" ]] && exit 1; rm -rf "${P('sysblock')}"/zd16/zd16p*/holders/"\${2##*/}"`);
+fake('udevadm', 'exit 0'); fake('sleep', 'exit 0');
 writeFileSync(P('gate.sh'), gate.replaceAll('/etc/pve', P('pve')).replaceAll('/dev/zvol', P('zvol')).replaceAll('/sys/block', P('sysblock')).replaceAll('/proc/', `${P('proc')}/`));
 
 test('Verwaiste Snapshots über das echte Prüfskript: nur Platten ohne Gast in den Proxmox-Speichern', async () => {
@@ -199,4 +202,26 @@ test('Belegte Platte: der Grund wird genannt und vorher nichts gelöscht, kurz b
   assert.equal(destroyed(), vorher + 2, 'zweiter Versuch klappt');
   file('busy', 'x\n'.repeat(5));
   await assert.rejects(() => client.deleteOrphanDisk(ds), /nicht gelöscht \(ihre Snapshots möglicherweise schon\)\. Was sie belegt, ließ sich nicht feststellen/);
+});
+
+test('Platte mit RAIDs des Gastes, die der Host eingebunden hat: nur eigene, unbenutzte RAIDs werden gestoppt', async () => {
+  const ds = 'rpool/data/subvol-131-disk-0', calls = (x) => log().filter((l) => l.startsWith(x)).length;
+  const file = (f, text) => { mkdirSync(path.dirname(P(f)), { recursive: true }); writeFileSync(P(f), text); };
+  const aufbau = () => {
+    rmSync(P('sysblock'), { recursive: true, force: true }); file('proc/mounts', ''); file('proc/swaps', '');
+    for (const [md, part] of [['md127', 'zd16p1'], ['md126', 'zd16p2']]) { mkdirSync(P(`sysblock/zd16/${part}/holders/${md}`), { recursive: true }); mkdirSync(P(`sysblock/${md}/slaves/${part}`), { recursive: true }); mkdirSync(P(`sysblock/${md}/holders`)); }
+  };
+  writeFileSync(P('busy'), '');
+  const stop0 = calls('mdadm'), destroy0 = calls('zfs destroy -r');
+  const abgelehnt = async (re) => { await assert.rejects(() => client.deleteOrphanDisk(ds), (e) => /es wurde nichts gelöscht/.test(e.message) && re.test(e.message)); };
+  aufbau(); mkdirSync(P('sysblock/md126/slaves/sdb1')); await abgelehnt(/md126 .*auch auf anderen Platten \(sdb1\)/);
+  aufbau(); mkdirSync(P('sysblock/md126/slaves/zd160p1')); await abgelehnt(/anderen Platten \(zd160p1\)/);
+  aufbau(); mkdirSync(P('sysblock/md127/holders/dm-3')); await abgelehnt(/md127 .*von dm-3 benutzt/);
+  aufbau(); file('proc/mounts', '/dev/md127 /mnt/x ext4 rw 0 0\n'); await abgelehnt(/md127 .*eingehängt/);
+  aufbau(); file('proc/swaps', '/dev/md126 partition 1 0 -2\n'); await abgelehnt(/md126 .*Swap/);
+  assert.equal(calls('mdadm'), stop0, 'bei einem Hindernis wird auch das andere RAID nicht angefasst');
+  aufbau(); writeFileSync(P('md-klemmt'), ''); await abgelehnt(/md126 .*nicht stoppen; das RAID md127/); rmSync(P('md-klemmt'));
+  assert.equal(calls('zfs destroy -r'), destroy0);
+  aufbau(); await client.deleteOrphanDisk(ds);
+  assert.deepEqual(log().filter((l) => /^(mdadm|zfs destroy)/.test(l)).slice(-3), ['mdadm --stop /dev/md126', 'mdadm --stop /dev/md127', `zfs destroy -r ${ds}`]);
 });

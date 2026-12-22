@@ -3,6 +3,11 @@
 Neueste Version oben. Die Oberfläche liest die Versionsnummer und die letzten Einträge aus dieser Datei.
 Bei jeder Auslieferung die dritte Stelle hochzählen und hier einen Eintrag ergänzen (siehe `CLAUDE.md`).
 
+## 0.6.24 – 2026-12-22
+- Übrig gebliebene Platte löschen: Hatte die gelöschte VM ein eigenes Software-RAID auf der Platte, bindet der Host es beim Start manchmal von selbst ein (als „md126“, „md127“ …). Die Platte galt dann als belegt. Jetzt löst der Host solche RAIDs vor dem Löschen selbst.
+- Das passiert nur, wenn das RAID ausschließlich auf dieser einen Platte liegt und nichts es benutzt. Sonst wird nichts gelöscht, und das Tool nennt den Grund.
+- Auf den Hosts ist „Skript aktualisieren“ nötig (Reiter „Hosts einrichten“). Die Haken bleiben, wie sie sind.
+
 ## 0.6.23 – 2026-12-22
 - Übrig gebliebene Platte löschen: Ist die Platte noch belegt („dataset is busy“), nennt das Tool jetzt den Grund, z. B. eine noch laufende VM oder ein Gerät auf dem Host, das sie benutzt. Das prüft es, bevor es etwas löscht. So bleiben auch die Snapshots erhalten, wenn die Platte noch benutzt wird.
 - Ist die Platte nur für einen Moment belegt, versucht es der Host einige Sekunden lang erneut.

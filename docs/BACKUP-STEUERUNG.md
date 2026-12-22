@@ -51,7 +51,8 @@ Snapshots vorhandener Gäste darf das Tool nicht löschen.
   dasselbe vor jedem Löschen noch einmal und kann nur Snapshots löschen. Ist `/etc/pve` nicht eingehängt oder keine Konfiguration da, bricht das Skript ab.
   **Platten (seit 0.6.22):** Eigenes Recht `platten-loeschen` (Prüfskript Version 16), Befehl `platte-loeschen <dataset>`: dieselbe Prüfung, dann `zfs destroy -r`. Liegen darunter
   noch andere Platten (verknüpfte Klone) oder ist die Platte in Benutzung, wird nichts gelöscht
-  (ab Version 17 mit Grund: laufende VM, Prozess, LVM, Einhängung, Pool oder zfs hold).
+  (ab Version 17 mit Grund: laufende VM, Prozess, LVM, Einhängung, Pool oder zfs hold). Software-RAIDs (md), die der Host
+  aus Partitionen der Platte zusammengesetzt hat, stoppt das Skript ab Version 18 vorher, wenn sie nur auf dieser Platte liegen und unbenutzt sind.
   Nicht erfasst: LVM-Thin und Snapshots vorhandener Gäste, die in deren Konfiguration fehlen.
 
 - **Recht „snapshots“:** Schreibende Befehle brauchen eine eigene Freigabe auf dem Host (Prüfskript Version 6, Datei `/etc/diskmon/rechte`). Sie wird mit dem root-Passwort

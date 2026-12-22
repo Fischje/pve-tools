@@ -53,7 +53,7 @@
 set -euo pipefail
 
 # Version dieses Prüfskripts. Das Tool vergleicht sie mit der eigenen und zeigt veraltete Hosts an. Bei Änderungen hochzählen.
-GATE_VERSION=17
+GATE_VERSION=18
 
 fail() { echo "gate: $*" >&2; exit 64; }
 
@@ -104,7 +104,22 @@ verwaist() {
   [[ -z "${GAST[$VMID]:-}" && -z "${BELEGT[${rest##*/}]:-}" ]]
 }
 
+# md_grund <md> <zd>: Warum darf dieses Software-RAID nicht gestoppt werden? Leer = es liegt nur auf der Platte <zd> und nichts benutzt es.
+md_grund() {
+  local md="$1" zd="$2" s
+  for s in "/sys/block/$md/slaves"/*; do
+    s="${s##*/}"
+    [[ "$s" =~ ^${zd}(p[0-9]+)?$ ]] || { echo "das RAID $md auf dem Host benutzt sie und liegt auch auf anderen Platten ($s)"; return 0; }
+  done
+  for s in "/sys/block/$md/holders"/* "/sys/block/$md/$md"p*/holders/*; do
+    [[ -e "$s" ]] || continue
+    echo "das RAID $md auf dem Host benutzt sie und wird selbst von ${s##*/} benutzt"; return 0
+  done
+  if grep -qE "^/dev/$md(p[0-9]+)?[[:space:]]" /proc/mounts /proc/swaps 2>/dev/null; then echo "das RAID $md auf dem Host benutzt sie und ist eingehängt oder als Swap aktiv"; fi
+}
 # belegt_von <dataset>: Was hält diese Platte noch offen? Nur lesend, eine Zeile je Grund, leer = nichts gefunden.
+# Zeilen "md: <name>" sind unbenutzte RAIDs, die nur auf dieser Platte liegen. Der Host setzt sie beim Start von selbst aus den
+# Partitionen im Gast zusammen. Sie lassen sich gefahrlos stoppen.
 belegt_von() {
   local ds="$1" snaps dev name h n m pid pids
   snaps="$(zfs list -H -r -t snapshot -o name "$ds" 2>/dev/null || true)"
@@ -117,6 +132,9 @@ belegt_von() {
     [[ "$name" =~ ^zd[0-9]+$ ]] || return 0
     for h in "/sys/block/$name/holders"/* "/sys/block/$name/$name"p*/holders/*; do
       [[ -e "$h" ]] || continue
+      if [[ "${h##*/}" =~ ^md[0-9]+$ ]]; then
+        n="$(md_grund "${h##*/}" "$name")"; echo "${n:-md: ${h##*/}}"; continue
+      fi
       n="$(cat "$h/dm/name" 2>/dev/null || true)"
       case "$(cat "$h/dm/uuid" 2>/dev/null || true)" in
         LVM-*) echo "auf dem Host ist ein LVM-Volume von dieser Platte aktiv (${n:-${h##*/}})" ;;
@@ -248,8 +266,24 @@ case "${a[0]}" in
     [[ "$unter" == "$ds" ]] || fail "unter $ds liegen noch andere Platten"
     # Ohne -R und -f: Hängt ein Klon daran oder ist die Platte in Benutzung, lehnt ZFS ab.
     # Vorher nachsehen: zfs destroy -r löscht sonst erst die Snapshots und scheitert dann an der belegten Platte.
-    grund="$(belegt_von "$ds" || true)"
-    if [[ -n "$grund" ]]; then echo "belegt: nichts gelöscht" >&2; sed 's/^/grund: /' <<< "$grund" >&2; exit 1; fi
+    belegt_ende() { echo "belegt: nichts gelöscht" >&2; sort -u <<< "$1" | sed 's/^/grund: /' >&2; exit 1; }
+    alle="$(belegt_von "$ds" || true)"
+    grund="$(grep -v '^md: ' <<< "$alle" || true)"
+    [[ -z "$grund" ]] || belegt_ende "$grund"
+    # Übrig sind höchstens RAIDs, die nur auf dieser Platte liegen: stoppen (ändert keine Daten, der Kernel lehnt ab, wenn sie benutzt werden).
+    # udev kann sie gleich wieder zusammensetzen, deshalb danach noch einmal nachsehen.
+    for i in 1 2 3 4 5; do
+      mds="$(sed -n 's/^md: //p' <<< "$alle" | sort -u)"
+      [[ -n "$mds" ]] || break
+      command -v mdadm >/dev/null 2>&1 || belegt_ende "das RAID $(paste -sd, <<< "$mds") auf dem Host benutzt sie, und mdadm fehlt zum Stoppen"
+      for m in $mds; do mdadm --stop "/dev/$m" >/dev/null 2>&1 || true; done
+      if command -v udevadm >/dev/null 2>&1; then udevadm settle --timeout=5 >/dev/null 2>&1 || true; fi
+      alle="$(belegt_von "$ds" || true)"
+      grund="$(grep -v '^md: ' <<< "$alle" || true)"
+      [[ -z "$grund" ]] || belegt_ende "$grund"
+      [[ -z "$alle" || $i -eq 5 ]] || sleep 1
+    done
+    [[ -z "$alle" ]] || belegt_ende "$(sed 's/^md: \(.*\)/das RAID \1 auf dem Host benutzt sie und ließ sich nicht stoppen/' <<< "$alle")"
     # "dataset is busy" kann kurz nach einem Zugriff auftreten (udev). Wie Proxmox selbst ein paar Mal versuchen.
     for i in 1 2 3 4 5; do
       if err="$(zfs destroy -r "$ds" 2>&1)"; then exit 0; fi
@@ -258,7 +292,7 @@ case "${a[0]}" in
     done
     echo "$err" >&2
     if [[ "$err" == *"dataset is busy"* ]]; then
-      grund="$(belegt_von "$ds" || true)"; sed 's/^/grund: /' <<< "${grund:-unbekannt}" >&2
+      grund="$(belegt_von "$ds" | sed 's/^md: /RAID auf dem Host: /' || true)"; sed 's/^/grund: /' <<< "${grund:-unbekannt}" >&2
     fi
     exit 1 ;;
   tasks)
