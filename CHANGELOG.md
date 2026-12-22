@@ -3,6 +3,13 @@
 Neueste Version oben. Die Oberfläche liest die Versionsnummer und die letzten Einträge aus dieser Datei.
 Bei jeder Auslieferung die dritte Stelle hochzählen und hier einen Eintrag ergänzen (siehe `CLAUDE.md`).
 
+## 0.6.28 – 2026-12-22
+- Neues, ruhigeres Aussehen: Graublau statt Blau, kein Leuchten mehr an Schrift, Punkten und Balken. Grün, Gelb, Orange und Rot bleiben gut erkennbar, sind aber gedämpfter.
+- Kästchen, Knöpfe und Schilder haben nur noch leicht gerundete Ecken.
+- Am Monitor nutzt die Seite jetzt die volle Breite des Browserfensters. Diagramme werden dabei breiter, ihre Schrift bleibt gleich groß.
+- Am Handy passen die Tabelle „Ergebnisse“ und lange Werte jetzt in die Breite. Die Diagramme sind dort besser lesbar.
+- Auf den Hosts ist nichts zu tun.
+
 ## 0.6.27 – 2026-12-22
 - Snapshot-Pläne: VMs mit dem Tag „autosnap“ bekommen jetzt auf allen Hosts den Standard-Plan, genau wie CTs. Bisher galt er auf Hosts, die nur laufende Gäste sichern, nur für CTs.
 - In der Gästeliste steht bei CTs und VMs ohne Plan jetzt deutlich, dass sie nicht gesichert werden und warum.
