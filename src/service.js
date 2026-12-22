@@ -217,7 +217,7 @@ function snapControl(engine, hostId, as, now) {
   const ctl = engine.snapCtl(hostId), rights = engine.hostRights(hostId), last = engine.snapLast(hostId);
   const plan = planOf(ctl.plan), plansActive = engine.snapPlansActive(hostId), pause = as?.pauseDay ?? null;
   // Mit Plänen: ein Eintrag je Plan und Stufe, nur für Pläne, die auf diesem Host Gäste haben
-  const runs = !plansActive ? [] : engine.snapGroups(hostId).flatMap((g) => { const l = engine.groupLast(last, g.key); return LABELS.filter((k) => g.levels[k].on).map((k) => ({ key: `${g.key}:${k}`, plan: g.name, label: k, guests: g.vmids.length, last: l[k] ? { ts: iso(l[k].ts), ok: l[k].ok, text: l[k].text } : null, next: nextSlot(k, g.levels[k], new Date(now), pause) })); });
+  const runs = !plansActive ? [] : engine.snapGroups(hostId).flatMap((g) => { const l = engine.groupLast(last, g.key); return LABELS.filter((k) => g.levels[k].on).map((k) => ({ key: `${g.key}:${k}`, plan: g.name, label: k, guests: g.vmids.length, last: l[k] ? { ts: iso(l[k].ts), ok: l[k].ok, text: l[k].text, missing: l[k].missing ?? [] } : null, next: nextSlot(k, g.levels[k], new Date(now), pause) })); });
   const next = plansActive ? Object.fromEntries(runs.map((r) => [r.key, r.next])) : nextSlots(new Date(now), pause, plan);
   return {
     plansActive, runs: runs.map((r) => ({ ...r, next: iso(r.next) })), leftovers: engine.snapLeftovers(hostId).map((x) => ({ ...x, snaps: x.snaps.map((s) => ({ ...s, ts: iso(s.ts) })) })),

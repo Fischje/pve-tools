@@ -77,6 +77,7 @@ function snapControlBox(host, data) {
           h('td', {}, lastText(sc.last[k])), h('td', {}, `nächster ${fmtDT(sc.next[k])}`)))))
       : h('div', { class: 'sub' }, 'Übernimmt das Tool, wird der Cron auf dem Host ausgeschaltet (umbenannt, nicht gelöscht). Verpasste wöchentliche und monatliche Läufe holt das Tool nach, sobald der Host läuft.'),
     failed ? h('div', { class: 'sub bad' }, `Letzter Fehler: ${failed.text}`) : null,
+    sc.runs.filter((r) => r.last?.missing.length).map((r) => h('div', { class: 'sub bad' }, `Plan ${r.plan}, ${SNAP_LBL[r.label]}: Beim letzten Lauf ist kein Snapshot entstanden bei ${r.last.missing.join(', ')}. Der Grund steht unten in „Letzte Meldungen von autosnap“.`)),
     h('div', { class: 'actions' },
       sc.cronStillActive ? h('button', { class: 'primary', onclick: () => post({ action: 'mode', mode: 'tool' }, 'Cron ausgeschaltet.') }, 'Cron jetzt ausschalten') : null,
       sc.mode === 'tool' ? null

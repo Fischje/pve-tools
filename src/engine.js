@@ -307,7 +307,8 @@ export class Engine {
     const opt = { pauseDay: as?.pauseDay ?? null, enabled: !as || !as.known || as.enabled, uptimeSec };
     if (this.snapPlansActive(hostId)) {
       const last = this.snapLast(hostId);
-      for (const g of this.snapGroups(hostId)) for (const label of dueLevels(now, g.levels, { ...opt, last: this.groupLast(last, g.key) })) await this.runSnapPlan(hostId, g, label);
+      const jobs = this.snapGroups(hostId).flatMap((group) => dueLevels(now, group.levels, { ...opt, last: this.groupLast(last, group.key) }).map((label) => ({ group, label })));
+      await this.runSnapJobs(hostId, jobs);
       return;
     }
     const due = dueSnapshots(now, { ...opt, last: this.snapLast(hostId), plan: this.snapCtl(hostId).plan });
@@ -379,7 +380,7 @@ export class Engine {
 
   /**
    * Plan eines Gastes. value: 'standard' | 'none' | 'own' | Plan-Kennung; levels: null = keine Snapshots; key gruppiert Gäste mit demselben Plan.
-   * Standard heißt: Gäste mit dem Tag bekommen den Standard-Plan. VMs nur dort, wo sie schon bisher dabei waren (nicht bei „nur laufende Container“).
+   * Standard heißt: CTs und VMs mit dem Tag bekommen den Standard-Plan, alle anderen keinen.
    */
   guestPlan(hostId, g, { plans = this.snapPlans(), assign = this.snapAssign(hostId), as = this.db.getAutosnap(hostId) } = {}) {
     const a = assign[g.vmid], named = (id) => plans.plans.find((p) => p.id === id);
@@ -387,7 +388,7 @@ export class Engine {
     if (a?.plan === 'own') return { value: 'own', key: `g${g.vmid}`, name: 'Eigener Plan', levels: a.levels, since: a.since };
     const p = a && named(a.plan);
     if (p) return { value: p.id, key: p.id, name: p.name, levels: p.levels, since: a.since };
-    const std = named(plans.standard) ?? plans.plans[0], on = g.tags.includes(as?.tag ?? 'autosnap') && !(g.type === 'qemu' && as?.onlyRunning);
+    const std = named(plans.standard) ?? plans.plans[0], on = g.tags.includes(as?.tag ?? 'autosnap');
     return { value: 'standard', key: on ? std.id : null, name: std.name, levels: on ? std.levels : null, since: a?.since ?? null };
   }
   /** Gäste eines Hosts, zusammengefasst nach Plan. */
@@ -417,6 +418,34 @@ export class Engine {
     this.event(hostId, null, r.ok ? `${what} ausgelöst${manual ? ' – von Hand' : ''}` : `${what} fehlgeschlagen: ${r.text || `Code ${r.code}`}`);
     return r;
   }
+  /**
+   * Läufe nacheinander ausführen und danach auf dem Host nachsehen, ob die Snapshots wirklich da sind: autosnap meldet auch dann Erfolg,
+   * wenn Proxmox den Snapshot eines Gastes ablehnt. Verglichen werden Namen, nicht Uhrzeiten (die Uhren der Hosts können abweichen).
+   * @returns {Promise<string[]>} Fehlertexte
+   */
+  async runSnapJobs(hostId, jobs, opt = {}) {
+    if (!jobs.length) return [];
+    const id = (s) => `${s.vmid}/${s.name}`, before = new Set(this.db.snapsOf(hostId).map(id)), errors = [], ran = [];
+    for (const { group, label } of jobs) {
+      const r = await this.runSnapPlan(hostId, group, label, opt);
+      if (r.ok) ran.push({ group, label }); else errors.push(`${group.name}: ${r.text || `Code ${r.code}`}`);
+    }
+    if (!ran.length) return errors;
+    let guests, snaps;
+    try { guests = await this.client(hostId).guests(); snaps = guests.length ? await this.client(hostId).snapshots() : []; }
+    catch (e) { this.log(`[${hostId}] Snapshots nach dem Lauf nicht lesbar: ${e.message}`); return errors; } // ohne Liste keine Aussage
+    this.db.replaceGuests(hostId, guests, this.now()); this.db.replaceSnaps(hostId, snaps, this.now());
+    const onlyRunning = this.db.getAutosnap(hostId)?.onlyRunning, last = this.snapLast(hostId);
+    for (const { group, label } of ran) {
+      const missing = guests.filter((g) => group.vmids.includes(g.vmid) && (g.status === 'running' || !onlyRunning) && !snaps.some((s) => s.vmid === g.vmid && s.label === label && !before.has(id(s)))).map((g) => `${g.vmid} ${g.name}`);
+      last[`${group.key}:${label}`].missing = missing;
+      if (!missing.length) continue;
+      const text = `Kein Snapshot entstanden (${LABEL_DE[label]}) bei: ${missing.join(', ')}`;
+      errors.push(text); this.event(hostId, null, text);
+    }
+    this.db.setSetting(`snaplast:${hostId}`, JSON.stringify(last));
+    return errors;
+  }
   needPlans(hostId) { this.snapGuard(hostId); if (!this.snapPlansActive(hostId)) throw new Error('Pläne gelten auf diesem Host erst nach „Skript aktualisieren“ (Reiter „Hosts einrichten“) und wenn das Tool die Snapshots auslöst.'); }
   /** Von Hand: jeden Plan einmal mit seiner feinsten Stufe laufen lassen. */
   async runAllSnapPlans(hostId) {
@@ -425,8 +454,7 @@ export class Engine {
     if (as.known && !as.enabled) throw new Error('Die Snapshots sind auf diesem Host ausgeschaltet.');
     if (as.pauseDay != null && this.now().getDay() === as.pauseDay) throw new Error('Heute ist Pausentag, es werden keine Snapshots angelegt.');
     if (!groups.length) throw new Error('Auf diesem Host hat kein Gast einen Plan.');
-    const errors = [];
-    for (const g of groups) { const r = await this.runSnapPlan(hostId, g, LABELS.find((l) => g.levels[l].on), { manual: true }); if (!r.ok) errors.push(`${g.name}: ${r.text || `Code ${r.code}`}`); }
+    const errors = await this.runSnapJobs(hostId, groups.map((group) => ({ group, label: LABELS.find((l) => group.levels[l].on) })), { manual: true });
     if (errors.length) throw new Error(errors.join(' · '));
   }
 

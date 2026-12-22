@@ -337,8 +337,26 @@ test('Snapshot-Pläne: bearbeiten, Standard wechseln, löschen; Kennungen werden
   engine.setStandardPlan('sparsam');
   const g = engine.db.guestsOf('pve').find((x) => x.vmid === 112);
   assert.equal(engine.guestPlan('pve', g).name, 'Sparsam');
-  assert.equal(engine.guestPlan('pve', { ...g, type: 'qemu' }).levels, null, 'VMs auf einem Host mit „nur laufende Container“ kommen nicht ungefragt dazu');
+  assert.ok(engine.guestPlan('pve', { ...g, type: 'qemu' }).levels, 'VMs mit dem Tag bekommen den Standard wie Container');
+  assert.equal(engine.guestPlan('pve', { ...g, type: 'qemu', tags: ['arr'] }).levels, null, 'ohne Tag und ohne Zuweisung nicht');
   engine.deleteSnapPlan('intensiv');
   assert.throws(() => engine.deleteSnapPlan('sparsam'), /Standard/);
   assert.throws(() => engine.saveSnapPlan({ name: 'Leer', levels: { ...lv, daily: { ...lv.daily, on: false }, weekly: { ...lv.weekly, on: false } } }), /Mindestens eine Stufe/);
+});
+
+test('Snapshot-Pläne: lehnt Proxmox den Snapshot eines Gastes ab, meldet das Tool ihn trotz „Erfolg“ von autosnap', async () => {
+  const { engine, world, db, advance } = setup(new Date(2026, 10, 4, 9, 0));
+  await engine.pollHost('pve', { force: true });
+  await engine.setSnapMode('pve', 'tool');
+  engine.assignSnapPlan('pve', [112, 113, 166], 'normal'); // 166 ist aus: auf pve bewusst übersprungen, kein Fehler
+  world.state.get('pve').snapRefused = new Set([112]);
+  advance(10); await engine.tickSnapshots('pve');
+  assert.deepEqual(engine.snapLast('pve')['normal:daily'].missing, ['112 dns']);
+  assert.deepEqual(engine.snapLast('pve')['intensiv:daily'].missing, []);
+  assert.ok(db.events(50).some((e) => /Kein Snapshot entstanden \(täglich\) bei: 112 dns$/.test(e.text)));
+  assert.ok(db.snapsOf('pve').some((s) => s.vmid === 113 && s.label === 'daily'), 'die Liste ist gleich nach dem Lauf aktuell');
+  advance(1); await assert.rejects(() => engine.runAllSnapPlans('pve'), /bei: 112 dns/);
+  world.state.get('pve').snapRefused = null;
+  advance(1); await engine.runAllSnapPlans('pve');
+  assert.deepEqual(engine.snapLast('pve')['normal:daily'].missing, []);
 });

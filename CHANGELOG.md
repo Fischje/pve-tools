@@ -3,6 +3,12 @@
 Neueste Version oben. Die Oberfläche liest die Versionsnummer und die letzten Einträge aus dieser Datei.
 Bei jeder Auslieferung die dritte Stelle hochzählen und hier einen Eintrag ergänzen (siehe `CLAUDE.md`).
 
+## 0.6.27 – 2026-12-22
+- Snapshot-Pläne: VMs mit dem Tag „autosnap“ bekommen jetzt auf allen Hosts den Standard-Plan, genau wie CTs. Bisher galt er auf Hosts, die nur laufende Gäste sichern, nur für CTs.
+- In der Gästeliste steht bei CTs und VMs ohne Plan jetzt deutlich, dass sie nicht gesichert werden und warum.
+- Nach jedem Lauf sieht das Tool auf dem Host nach, ob die Snapshots wirklich entstanden sind. Fehlt einer, steht das oben unter „Zustand“ und in den Ereignissen. Bisher stand dort auch dann „ausgelöst“, wenn Proxmox den Snapshot abgelehnt hat.
+- Auf den Hosts ist nichts zu tun.
+
 ## 0.6.26 – 2026-12-22
 - Backups & Snapshots, Reiter „Snapshots“: Neu sind Snapshot-Pläne. Ein Plan hat vier Stufen (stündlich, täglich, wöchentlich, monatlich). Jede schaltest du einzeln ein und legst fest, wann sie läuft und wie viele Snapshots bleiben. Stündlich geht auch als „alle 2, 3, 4, 6, 8 oder 12 Stunden“.
 - Zum Start gibt es drei Pläne: „Intensiv“ (stündlich, täglich, wöchentlich), „Normal“ (täglich, wöchentlich) und „Sparsam“ (nur wöchentlich). Du kannst sie ändern, umbenennen und eigene anlegen. Sie gelten für alle Hosts.

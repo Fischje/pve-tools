@@ -74,7 +74,7 @@ export function plansCard(b) {
     onSave: async ({ name, levels }) => { await post({ action: 'save', plan: { name, levels } }); return `Plan „${name}“ angelegt.`; } });
   return h('section', { class: 'panel' },
     h('div', { class: 'card-title' }, h('h2', {}, 'Snapshot-Pläne'), h('span', { class: 'spacer' }), h('button', { onclick: add }, '+ Neuer Plan')),
-    h('p', { class: 'sub' }, `Die Pläne gelten für alle Hosts. Gäste mit dem Tag „autosnap“ bekommen den Standard-Plan („${std.name}“), wenn du ihnen unten nichts anderes gibst.`),
+    h('p', { class: 'sub' }, `Die Pläne gelten für alle Hosts. CTs und VMs mit dem Tag „autosnap“ bekommen den Standard-Plan („${std.name}“), wenn du ihnen unten nichts anderes gibst.`),
     h('div', { class: 'plan-grid' }, plans.map((p) => h('article', { class: 'card ok' },
       h('div', { class: 'card-head' }, h('div', { class: 'model' }, p.name, p.id === standard ? h('span', { class: 'badge' }, 'Standard') : null), h('button', { 'aria-label': `Plan ${p.name} bearbeiten`, onclick: () => edit(p) }, 'Bearbeiten')),
       h('div', {}, describeLevels(p.levels).map((t) => h('div', {}, t))), h('div', { class: 'sub' }, nGuests(p.guests))))));
@@ -111,7 +111,7 @@ export function assignCard(host, b) {
     box.addEventListener('change', () => { if (box.checked) sel.add(g.vmid); else sel.delete(g.vmid); upd(); });
     s.addEventListener('change', () => { if (s.value === 'own') own([g.vmid], levelsOf(g), `${g.vmid} ${g.name}`); else apply([g.vmid], s.value); });
     const note = g.plan.value === 'own' ? [describeLevels(g.levels).join(' · '), ' ', h('button', { class: 'linkish', onclick: () => own([g.vmid], g.levels, `${g.vmid} ${g.name}`) }, 'Bearbeiten')]
-      : g.plan.value === 'standard' && !g.levels ? (g.tagged ? 'VM: Der Standard gilt auf diesem Host nur für Container. Wähle einen Plan, um sie zu sichern.' : 'Ohne den Tag „autosnap“: keine Snapshots') : null;
+      : g.plan.value === 'standard' && !g.levels ? `Wird nicht gesichert: ${g.type === 'qemu' ? 'Die VM' : 'Der CT'} hat den Tag „autosnap“ nicht. Wähle hier einen Plan.` : null;
     return { g, box, el: h('tr', {}, h('td', {}, box), h('td', {}, g.vmid), h('td', {}, h('div', { class: 'model' }, g.name), h('div', { class: 'sub' }, `${g.type === 'lxc' ? 'LXC' : 'VM'} · ${g.status === 'running' ? 'läuft' : 'aus'}`)),
       h('td', {}, s, note ? h('div', { class: 'sub' }, note) : null), h('td', {}, last ? fmtDT(new Date(last).toISOString()) : '–')) };
   });

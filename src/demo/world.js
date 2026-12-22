@@ -180,13 +180,18 @@ export class DemoTransport {
         (st.snapCalls ??= []).push(command);
         if (a[0] === 'snap-conf') { st.conf = { ...(st.conf ?? {}), KEEP_HOURLY: a[1], KEEP_WEEKLY: a[2], KEEP_MONTHLY: a[3], PAUSE_DAY: a[4], MONTHLY_DAY: a[5], TAG: st.conf?.TAG ?? 'autosnap', ONLY_RUNNING: st.conf?.ONLY_RUNNING ?? 1 }; return ok('ok'); }
         if (a[0] === 'snap-dryrun') return ok(`Wrapper: autosnap-run v2, Bezeichnung ${a[1]}, Aufbewahrung ${(st.conf ?? {})['KEEP_' + a[1].toUpperCase()] ?? 8}, Auswahl: laufende Container mit Tag autosnap: 109 112 113 118\nContainer 109: würde Snapshot anlegen (Demo)`);
+        if (a[0] === 'snap-plan' && !st.snapFail) {
+          const n = w.clock(), p = (x) => String(x).padStart(2, '0'), name = `auto${a[1]}${String(n.getFullYear()).slice(2)}${p(n.getMonth() + 1)}${p(n.getDate())}${p(n.getHours())}${p(n.getMinutes())}01`;
+          for (const id of a[3].split(',').map(Number)) if (demoGuests(this.id).some((g) => g.vmid === id && g.status === 'running') && !st.snapRefused?.has(id)) (st.snapMade ??= []).push({ id, name, snaptime: Math.floor(n.getTime() / 1000), description: 'autosnap' });
+          return ok('');
+        }
         if (a[0] === 'snap-loeschen') { if (st.snapFail) return { code: 1, stdout: '', stderr: 'nicht gelöscht (Demo)' }; for (const n of a[3].split(',')) (st.snapGone ??= new Set()).add(`${a[2]}/${n}`); return ok(''); }
         if (a[0] === 'snap-cron') { if (a[1] === 'off' && !st.cronStuck) st.cronOff = true; if (a[1] === 'on') st.cronOff = false; return ok(`cron: ${st.cronOff ? 'vom-tool-aus' : 'an'}`); }
         if (a[0] === 'snap-switch') { st.snapOff = a[1] === 'off'; return ok(`schalter: ${st.snapOff ? 'aus' : 'an'}`); }
         return st.snapFail ? { code: 1, stdout: '', stderr: 'autosnap: Fehler (Demo)' } : ok('autosnap: ok');
       }
       case 'guests': { if (this.id === 'pbs') return ok(''); const g = demoGuests(this.id); return ok(`lxc\t${JSON.stringify(g)}\nqemu\t[]\n`); }
-      case 'snapshots': { if (this.id === 'pbs') return ok(''); return ok(demoSnapshots(this.id, w.clock()).map((r) => `${r.type}\t${r.vmid}\t${JSON.stringify(r.list.filter((x) => !st.snapGone?.has(`${r.vmid}/${x.name}`)))}`).join('\n') + '\n'); }
+      case 'snapshots': { if (this.id === 'pbs') return ok(''); return ok(demoSnapshots(this.id, w.clock()).map((r) => `${r.type}\t${r.vmid}\t${JSON.stringify([...(st.snapMade ?? []).filter((x) => x.id === r.vmid).map(({ id, ...x }) => x), ...r.list].filter((x) => !st.snapGone?.has(`${r.vmid}/${x.name}`)))}`).join('\n') + '\n'); }
       case 'verwaiste-snapshots': {
         if (st.orphanError) return { code: 64, stdout: '', stderr: st.orphanError };
         const vols = (st.orphans ??= demoOrphans(this.id, w.clock()));

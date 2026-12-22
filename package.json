@@ -1,6 +1,6 @@
 {
   "name": "pve-tools",
-  "version": "0.6.26",
+  "version": "0.6.27",
   "description": "LAN-Dashboard für Festplattengesundheit von Proxmox VE und Proxmox Backup Server",
   "type": "module",
   "private": true,
